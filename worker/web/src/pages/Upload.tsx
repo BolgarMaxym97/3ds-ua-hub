@@ -118,7 +118,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
           <h2>Що можна завантажувати</h2>
           <ul className="rules">
             <Rule ok>
-              Архів ZIP до <b>{mb(PART_LIMITS.patch).replace(",0", "")}</b>, формат Luma: <span className="mono">luma/titles/&lt;TID&gt;/…</span>
+              Архів ZIP до <b>{mb(PART_LIMITS.patch).replace(",0", "")}</b> з текою гри, як на карті пам'яті: <span className="mono">luma/titles/&lt;TID&gt;/…</span> (можна й просто <span className="mono">&lt;TID&gt;/…</span>). Кілька регіонів — кілька тек з TID в одному архіві
             </Rule>
             <Rule ok>Дозволено: romfs/, code.ips, locale.txt і додаткові теки для code.ips (наприклад ua/)</Rule>
             <Rule ok>exheader.bin можна, але модератор перевірить його окремо</Rule>

@@ -1,6 +1,7 @@
 // Space in R2. The free plan gives 10 GB; the form closes while less than 1 GB would stay free.
 // `used` is what the catalog holds (everything outside incoming/), measured by the hourly Cron;
-// `reserved` is what open submissions declared, whether or not their files have arrived yet.
+// `reserved` is what open submissions declared, whether or not their files have arrived yet; the
+// patch twice, since the GitHub Action stores its rebuilt zips next to it.
 
 export const R2_LIMIT_BYTES = 10 * 1024 ** 3;
 export const R2_KEEP_FREE_BYTES = 1024 ** 3;
@@ -43,7 +44,7 @@ export async function readUsage(env: Env): Promise<Usage> {
   const [stored, open] = await env.DB.batch([
     env.DB.prepare("SELECT bytes FROM storage_usage WHERE id = 1"),
     env.DB.prepare(
-      `SELECT COUNT(*) AS active, COALESCE(SUM(patch_size + icon_size + banner_size), 0) AS reserved
+      `SELECT COUNT(*) AS active, COALESCE(SUM(patch_size * 2 + icon_size + banner_size), 0) AS reserved
        FROM submissions WHERE status IN (${ACTIVE_SQL})`,
     ),
   ]);

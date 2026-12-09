@@ -32,6 +32,7 @@ function fakeOutbound(turnstile = true) {
   const out: Outbound = {
     verifyTurnstile: async () => turnstile,
     sendEmail: async (to, subject, text) => void mails.push({ to, subject, text }),
+    dispatchValidation: async () => "skipped",
   };
   return { out, mails };
 }

@@ -1,0 +1,50 @@
+# Full check of a translation uploaded through the website. The Worker starts it
+# (repository_dispatch from worker/src/outbound.ts) once the files are in R2; the job downloads
+# them, unpacks and checks every file, rebuilds the Hub zips and sends the verdict back.
+# See worker/scripts/validate-submission.ts. Nothing from the archive is ever run.
+name: Validate submission
+
+on:
+  repository_dispatch:
+    types: [validate-submission]
+
+# The job reads the repository only for the checker's code; it needs no GitHub permissions.
+permissions: {}
+
+# One at a time: a burst of submissions waits rather than racing for the Worker.
+concurrency:
+  group: submissions
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: worker
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install
+        working-directory: worker
+        run: npm ci --ignore-scripts
+
+      - name: Build the checker
+        working-directory: worker
+        run: npx esbuild scripts/validate-submission.ts --bundle --platform=node --format=esm --outfile="$RUNNER_TEMP/validate.mjs"
+
+      - name: Check the submission
+        # The id goes through the environment, never into the script text; the checker refuses
+        # anything but 16 hex digits. HUB_URL is a repository variable, not taken from the event.
+        env:
+          SUBMISSION_ID: ${{ github.event.client_payload.id }}
+          HUB_URL: ${{ vars.HUB_URL }}
+          VERDICT_HMAC: ${{ secrets.VERDICT_HMAC }}
+        run: node "$RUNNER_TEMP/validate.mjs"

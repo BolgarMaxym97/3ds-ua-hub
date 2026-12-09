@@ -43,7 +43,11 @@ export const LIMITS = {
   codeIps: 1024 * 1024,
 } as const;
 
-const PREFIX = /^(?:[^/]+\/)?luma\/titles\/([0-9A-Fa-f]{16})\/(.*)$/;
+// luma/titles/<TID>/..., also with titles/ or luma/titles/ left out, and inside one folder around
+// it ("release/luma/titles/<TID>/..."): the TID is in the path either way.
+const PREFIX = /^(?:[^/]+\/)?(?:luma\/)?(?:titles\/)?([0-9A-F]{16})\/(.*)$/i;
+// What sits in a TID folder: a zip with these at its root (or in one folder) lost the TID folder.
+const PATCH_ROOT = /^(?:[^/]+\/)?(?:romfs\/|code\.ips$|locale\.txt$|exheader\.bin$)/i;
 // An ordinary game: 00040000. Its Download Play child (00040001) is patched by some releases too,
 // but the app installs a patch for the game on the console only, so that folder is left out of the
 // Hub zips. System titles (HOME Menu 00040030, system modules 00040130, ...) can be patched by Luma
@@ -61,7 +65,8 @@ const FORBIDDEN_ROOT: Record<string, string> = {
 };
 // Packaged games, programs and firmware: never part of a translation patch.
 export const FORBIDDEN_EXTENSIONS = [".cia", ".3ds", ".cci", ".cxi", ".cfa", ".3dsx", ".firm", ".app", ".tik", ".tmd", ".elf", ".exe"];
-const IGNORED_OUTSIDE = /^[^/]*(?:readme|license|licence|changelog)[^/]*$|^[^/]+\.(?:txt|md)$/i;
+// At the root or in the one folder around luma/ ("release/luma/..."), as PREFIX allows.
+const IGNORED_OUTSIDE = /^(?:[^/]+\/)?(?:[^/]*(?:readme|license|licence|changelog)[^/]*|[^/]+\.(?:txt|md))$/i;
 
 const utf8 = new TextEncoder();
 
@@ -72,6 +77,7 @@ export function checkStructure(entries: ZipEntry[]): StructureReport {
   const otherTitles = new Set<string>(); // reported once per title, not per file
   const titles = new Map<string, PatchTitle>();
   const ignored: string[] = [];
+  const outside: string[] = []; // files outside any TID folder: one message for all of them
   const seen = new Map<string, string>();
   let unpackedSize = 0;
 
@@ -110,7 +116,7 @@ export function checkStructure(entries: ZipEntry[]): StructureReport {
     const match = PREFIX.exec(name);
     if (!match) {
       if (IGNORED_OUTSIDE.test(name)) ignored.push(name);
-      else error("OUTSIDE_TITLES", `«${name}» лежить поза luma/titles/<TID>/. Архів має містити теку luma/titles/<TID>/ з патчем.`);
+      else outside.push(name);
       continue;
     }
     const tid = match[1].toUpperCase();
@@ -142,6 +148,16 @@ export function checkStructure(entries: ZipEntry[]): StructureReport {
   }
 
   if (unpackedSize > LIMITS.unpacked) error("UNPACKED_TOO_LARGE", "Розпакований архів більший за 512 МБ.");
+  if (outside.length > 0 && titles.size === 0 && outside.some((n) => PATCH_ROOT.test(n))) {
+    error(
+      "NO_TID_FOLDER",
+      "Файли патча лежать без теки з ID гри. Покладіть їх у теку з TID (як на карті пам'яті: luma/titles/0004000000XXXXXX/) і запакуйте її. TID видно в FBI → Titles або в назві теки на SD.",
+    );
+  } else if (outside.length > 0) {
+    const shown = outside.slice(0, 3).map((n) => `«${n}»`).join(", ");
+    const more = outside.length > 3 ? ` і ще ${outside.length - 3}` : "";
+    error("OUTSIDE_TITLES", `${shown}${more} лежать поза текою гри luma/titles/<TID>/.`);
+  }
   if (titles.size === 0 && !issues.some((i) => i.level === "error")) {
     error("NO_TITLES", "В архіві немає теки luma/titles/<TID>/ з патчем.");
   }

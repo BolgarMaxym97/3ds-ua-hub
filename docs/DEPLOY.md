@@ -11,7 +11,7 @@ npm test                 # Vitest у рантаймі Workers, локальні 
 npm run typecheck
 npx wrangler d1 migrations apply 3ds-ua-hub --local    # один раз перед `npm run dev`
 npm run keygen && printf 'SIGNING_KEY=%s\n' "$(cat .signing-key.json)" > .dev.vars && rm .signing-key.json   # тестовий ключ для dev
-printf 'TURNSTILE_SECRET=1x0000000000000000000000000000000AA\nIP_SALT_KEY=%s\n' "$(openssl rand -hex 24)" >> .dev.vars   # Turnstile, що завжди пропускає
+printf 'TURNSTILE_SECRET=1x0000000000000000000000000000000AA\nIP_SALT_KEY=%s\nVERDICT_HMAC=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" >> .dev.vars   # Turnstile, що завжди пропускає
 npm run dev              # http://localhost:8787
 ```
 
@@ -78,12 +78,25 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
    npx wrangler secret put BREVO_API_KEY
    ```
    Без ключа листи не надсилаються, решта працює.
-4. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
+4. **Глибока перевірка (GitHub Action `validate-submission.yml`).** Workflow має бути в `main`.
+   Fine-grained token лише на цей репозиторій, право **Contents: Read and write**:
+   ```bash
+   npx wrangler secret put GH_DISPATCH_TOKEN
+   V=$(openssl rand -hex 32)
+   printf %s "$V" | gh secret set VERDICT_HMAC --repo BolgarMaxym97/3ds-ua-hub
+   printf %s "$V" | npx wrangler secret put VERDICT_HMAC
+   unset V
+   gh variable set HUB_URL --repo BolgarMaxym97/3ds-ua-hub --body https://3ds-ua-hub.<акаунт>.workers.dev
+   ```
+   Токен живе до року: коли він спливе, заявки падатимуть з «не вдалося запустити перевірку».
+   Локально Action можна прогнати на заявці з `wrangler dev` (`VERDICT_HMAC` з `.dev.vars`):
+   `HUB_URL=http://127.0.0.1:8787 SUBMISSION_ID=<id> VERDICT_HMAC=… npm run validate-submission`.
+5. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
    перевірки. Правило lifecycle — запасний варіант, якщо Cron колись не спрацює:
    ```bash
    npx wrangler r2 bucket lifecycle add 3ds-ua-hub-files incoming-cleanup --prefix incoming/ --expire-days 14
    ```
-5. Міграція й деплой:
+6. Міграція й деплой:
    ```bash
    npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0009_submissions.sql ✅
    npx wrangler deploy

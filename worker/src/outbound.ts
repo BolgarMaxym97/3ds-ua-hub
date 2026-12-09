@@ -4,10 +4,13 @@
 export interface Outbound {
   verifyTurnstile(token: string, ip: string | null): Promise<boolean>;
   sendEmail(to: string, subject: string, text: string): Promise<void>;
+  // Starts the GitHub Action on a submission; "skipped" without a token (local dev).
+  dispatchValidation(id: string): Promise<"ok" | "skipped" | "failed">;
 }
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const BREVO = "https://api.brevo.com/v3/smtp/email";
+const GITHUB = "https://api.github.com";
 
 export function outbound(env: Env): Outbound {
   return {
@@ -37,6 +40,23 @@ export function outbound(env: Env): Outbound {
         }),
       });
       if (!response.ok) console.error(`brevo ${response.status}`); // the status code only: no address in the log
+    },
+
+    async dispatchValidation(id) {
+      if (!env.GH_DISPATCH_TOKEN) return "skipped";
+      const response = await fetch(`${GITHUB}/repos/${env.GITHUB_REPO}/dispatches`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "3ds-ua-hub-worker",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ event_type: "validate-submission", client_payload: { id } }),
+      });
+      if (response.status !== 204) console.error(`github dispatch ${response.status}`);
+      return response.status === 204 ? "ok" : "failed";
     },
   };
 }

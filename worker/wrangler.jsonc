@@ -33,7 +33,9 @@
 		// replace it with the real widget's site key before deploying (docs/DEPLOY.md).
 		"TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
 		// Sender of the status letters, verified in Brevo.
-		"EMAIL_FROM": "bolgar.maxym@gmail.com"
+		"EMAIL_FROM": "bolgar.maxym@gmail.com",
+		// Where the GitHub Action that checks submissions lives (.github/workflows/validate-submission.yml).
+		"GITHUB_REPO": "BolgarMaxym97/3ds-ua-hub"
 	},
 	// Per IP and minute: starting a submission, and everything else under /v1/submissions.
 	"ratelimits": [

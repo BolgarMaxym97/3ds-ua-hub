@@ -5,6 +5,8 @@ declare global {
     TURNSTILE_SECRET?: string; // the Turnstile widget's secret key (docs/DEPLOY.md)
     IP_SALT_KEY?: string; // any long random string: keys the daily per-IP count of submissions
     BREVO_API_KEY?: string; // status letters; without it none are sent
+    GH_DISPATCH_TOKEN?: string; // fine-grained PAT, this repository only, Contents: write - starts the check
+    VERDICT_HMAC?: string; // shared with the GitHub Action: signs its requests (src/action-auth.ts)
   }
 }
 

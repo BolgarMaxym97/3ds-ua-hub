@@ -67,11 +67,31 @@ describe("structure", () => {
   });
 
   it.each([
+    ["titles/<TID>/", `titles/${TID}/code.ips`],
+    ["<TID>/", `${TID}/code.ips`],
+    ["<TID>/ in a folder", `ua-patch/${TID}/code.ips`],
+    ["Luma/Titles in other case", `Luma/Titles/${TID}/code.ips`],
+  ])("takes the TID folder as %s", (_, name) => {
+    const { structure, errors } = report({ [name]: IPS });
+    expect(errors).toEqual([]);
+    expect(structure.titles.map((t) => t.tid)).toEqual([TID]);
+  });
+
+  it("names files outside the TID folder in one message", () => {
+    const { structure } = report({ [`${T}/code.ips`]: IPS, "a/x.bin": bytes("1"), "b/y.bin": bytes("2"), "c/z.bin": bytes("3"), "d/w.bin": bytes("4") });
+    const outside = structure.issues.filter((i) => i.code === "OUTSIDE_TITLES");
+    expect(outside).toHaveLength(1);
+    expect(outside[0].message).toContain("і ще 1");
+  });
+
+  it.each([
     ["system title (HOME Menu)", { "luma/titles/0004003000008F02/romfs/a.bin": bytes("x") }, "SYSTEM_TITLE"],
     ["code.bin", { [`${T}/code.bin`]: bytes("x") }, "FORBIDDEN_FILE"],
     ["exefs folder", { [`${T}/exefs/code.bin`]: bytes("x") }, "FORBIDDEN_FILE"],
     ["a CIA by name", { [`${T}/romfs/game.cia`]: bytes("x") }, "FORBIDDEN_TYPE"],
-    ["no prefix", { "romfs/a.bin": bytes("x") }, "OUTSIDE_TITLES"],
+    ["patch files without a TID folder", { "romfs/a.bin": bytes("x"), "code.ips": IPS }, "NO_TID_FOLDER"],
+    ["the same inside a release folder", { "release/romfs/a.bin": bytes("x") }, "NO_TID_FOLDER"],
+    ["files beside the TID folder", { [`${T}/code.ips`]: IPS, "tools/patcher.py": bytes("x") }, "OUTSIDE_TITLES"],
     ["unknown root file", { [`${T}/patch.bin`]: bytes("x"), [`${T}/code.ips`]: IPS }, "UNKNOWN_FILE"],
     ["folder with a space", { [`${T}/my folder/a.bin`]: bytes("x"), [`${T}/code.ips`]: IPS }, "BAD_FOLDER"],
     ["neither romfs nor code.ips", { [`${T}/ua/a.bin`]: bytes("x") }, "EMPTY_PATCH"],

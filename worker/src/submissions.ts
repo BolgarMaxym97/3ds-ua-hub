@@ -13,6 +13,7 @@
 
 import { checkForm, PART_LIMITS, PARTS, slugify, type Part, type SubmissionForm, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
+import { handleAction } from "./action";
 import type { Outbound } from "./outbound";
 import { checkImage } from "./validate/content";
 import { checkStructure, type Issue } from "./validate/rules";
@@ -60,6 +61,10 @@ export interface Report {
   entries: number;
   unpacked: number;
   titles: { tid: string; files: number; size: number }[];
+  // From the GitHub Action:
+  stats?: { entries: number; unpacked: number; ipsRecords: number; romfsFiles: number; romfsSize: number };
+  tree?: string;
+  outputs?: { variants: { tid: string; size: number; sha256: string }[]; icon: { size: number; sha256: string }; banner: { size: number; sha256: string } };
 }
 
 export async function handleSubmissions(request: Request, env: Env, ctx: ExecutionContext, out: Outbound): Promise<Response | null> {
@@ -67,6 +72,9 @@ export async function handleSubmissions(request: Request, env: Env, ctx: Executi
   if (pathname === "/v1/upload/status") return request.method === "GET" ? uploadStatus(env) : notAllowed(["GET"]);
   if (pathname === "/v1/submissions") return request.method === "POST" ? create(request, env, out) : notAllowed(["POST"]);
   if (pathname === "/v1/submissions/mine") return request.method === "GET" ? mine(request, env) : notAllowed(["GET"]);
+
+  const fromAction = await handleAction(request, env, ctx, out);
+  if (fromAction) return fromAction;
 
   const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|finalize))?$/.exec(pathname);
   if (!match) return null;
@@ -79,7 +87,7 @@ export async function handleSubmissions(request: Request, env: Env, ctx: Executi
 
 async function uploadStatus(env: Env): Promise<Response> {
   const usage = await readUsage(env);
-  const reason = closedReason(env, usage, PART_LIMITS.patch + PART_LIMITS.icon + PART_LIMITS.banner);
+  const reason = closedReason(env, usage, PART_LIMITS.patch * 2 + PART_LIMITS.icon + PART_LIMITS.banner);
   return json({ open: reason === null, reason, turnstile: env.TURNSTILE_SITE_KEY }, 200, { "Cache-Control": "no-store" });
 }
 
@@ -104,7 +112,7 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
     return fail(403, "TURNSTILE", "Перевірка «я не робот» не пройшла. Оновіть сторінку й спробуйте ще раз.");
   }
 
-  const declared = form.files.patch.size + form.files.icon.size + form.files.banner.size;
+  const declared = form.files.patch.size * 2 + form.files.icon.size + form.files.banner.size; // as quota.ts counts it
   const reason = closedReason(env, await readUsage(env), declared);
   if (reason) return json({ error: "CLOSED", reason, message: CLOSED_MESSAGES[reason] }, 503);
 
@@ -194,6 +202,16 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
     `UPDATE submissions SET status = 'validating', report_json = ?, expires_at = ?,
             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
   ).bind(JSON.stringify(report), isoIn(VALIDATE_MINUTES), id).run();
+
+  // The GitHub Action does the full check and calls back (src/action.ts).
+  if ((await out.dispatchValidation(id)) === "failed") {
+    await env.DB.prepare(
+      `UPDATE submissions SET status = 'failed', reject_reason = ?, email = NULL, expires_at = NULL,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
+    ).bind("Не вдалося запустити автоматичну перевірку. Напишіть мені.", id).run();
+    ctx.waitUntil(removeIncoming(env.FILES, id));
+    return fail(503, "CHECK_UNAVAILABLE", "Не вдалося запустити перевірку. Спробуйте пізніше або напишіть мені.");
+  }
 
   if (row.email) {
     const link = `${new URL(request.url).origin}/3ds/submission/${id}?t=${token}`;
@@ -288,6 +306,7 @@ function view(row: Row) {
 }
 
 export type SubmissionView = ReturnType<typeof view>;
+export type SubmissionRow = Row;
 
 // Expired reservations and checks that never answered; then a fresh measure of R2. The hourly Cron.
 export async function sweep(env: Env): Promise<void> {
@@ -314,8 +333,10 @@ export async function sweep(env: Env): Promise<void> {
   await recordUsage(env);
 }
 
+// Everything under incoming/<id>/: the three uploads and what the Action made from them.
 export async function removeIncoming(bucket: R2Bucket, id: string): Promise<void> {
-  await bucket.delete(PARTS.map((part) => incomingKey(id, part)));
+  const { objects } = await bucket.list({ prefix: `incoming/${id}/`, limit: 1000 });
+  if (objects.length > 0) await bucket.delete(objects.map((o) => o.key));
 }
 
 // --- token and cookie
@@ -376,7 +397,7 @@ function expired(row: Row): boolean {
   return row.expires_at !== null && row.expires_at < isoIn(0);
 }
 
-function isoIn(minutes: number): string {
+export function isoIn(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -384,15 +405,15 @@ function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...headers } });
 }
 
-function fail(status: number, error: string, message: string): Response {
+export function fail(status: number, error: string, message: string): Response {
   return json({ error, message }, status);
 }
 
-function notAllowed(methods: string[]): Response {
+export function notAllowed(methods: string[]): Response {
   return new Response(null, { status: 405, headers: { Allow: methods.join(", ") } });
 }
 
