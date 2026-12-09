@@ -187,6 +187,9 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             <Rule>Заборонено: CIA та інші файли ігор і програм, code.bin, exefs/, системні тайтли</Rule>
             <Rule ok>Обов'язково: іконка PNG 48×48 і банер PNG 400×120</Rule>
           </ul>
+          <p className="small muted">
+            Перекладаєте з ШІ? Є <Link href="/3ds/translators">скіли для агента</Link>: від дампу гри до готового патча.
+          </p>
           <div className="box__actions box__actions--end">
             <button type="button" className="button" disabled={!gate?.open || (mode === "update" && !current)} onClick={() => setStep(2)}>
               {gate === null ? "Перевіряємо…" : "Далі"}

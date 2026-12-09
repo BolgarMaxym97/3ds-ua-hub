@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { Catalog } from "./pages/Catalog";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
 import { Translation } from "./pages/Translation";
+import { Translators } from "./pages/Translators";
 import { Upload } from "./pages/Upload";
 import { PLATFORMS } from "./platforms";
 import { Link, navigate, usePath } from "./router";
@@ -43,6 +44,7 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
 
   // keyed by the query: "Додати переклад" from an update form starts a new one.
   if (path === "/3ds/upload") return <Upload key={location.search} api={API} onContact={onContact} />;
+  if (path === "/3ds/translators") return <Translators />;
   if (path === "/3ds/my") return <MySubmissions api={API} onContact={onContact} />;
   const submission = /^\/3ds\/submission\/([0-9a-f]{16})\/?$/.exec(path);
   if (submission) return <SubmissionPage api={API} id={submission[1]} onContact={onContact} />;
