@@ -11,6 +11,7 @@ npm test                 # Vitest у рантаймі Workers, локальні 
 npm run typecheck
 npx wrangler d1 migrations apply 3ds-ua-hub --local    # один раз перед `npm run dev`
 npm run keygen && printf 'SIGNING_KEY=%s\n' "$(cat .signing-key.json)" > .dev.vars && rm .signing-key.json   # тестовий ключ для dev
+printf 'TURNSTILE_SECRET=1x0000000000000000000000000000000AA\nIP_SALT_KEY=%s\n' "$(openssl rand -hex 24)" >> .dev.vars   # Turnstile, що завжди пропускає
 npm run dev              # http://localhost:8787
 ```
 
@@ -55,6 +56,42 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 
 Адреса `http://3ds-ua-hub.<акаунт>.workers.dev` іде в застосунок (`HUB_URL` в
 `app/source/paths.h`). Змінити її потім можна лише новою версією застосунку.
+
+## Завантаження перекладів через сайт
+
+Сайт (`worker/web`) збирається під час `wrangler deploy` і роздається тим самим Worker.
+Форма «Додати переклад» потребує кількох налаштувань (один раз):
+
+1. **Turnstile.** Dashboard → Turnstile → Add widget, домен `3ds-ua-hub.<акаунт>.workers.dev`,
+   режим Managed. Site key встав у `wrangler.jsonc` → `vars.TURNSTILE_SITE_KEY` (зараз там
+   тестовий ключ, з яким прод-секрет не пропустить жодної заявки). Secret key:
+   ```bash
+   npx wrangler secret put TURNSTILE_SECRET
+   ```
+2. **Сіль для лічильника заявок з IP** (будь-який довгий випадковий рядок, IP не зберігаються):
+   ```bash
+   openssl rand -hex 32 | npx wrangler secret put IP_SALT_KEY
+   ```
+3. **Листи зі статусом** (необов'язково). brevo.com → безкоштовний акаунт → Senders: підтвердь
+   `bolgar.maxym@gmail.com` (`vars.EMAIL_FROM`) → SMTP & API → API key:
+   ```bash
+   npx wrangler secret put BREVO_API_KEY
+   ```
+   Без ключа листи не надсилаються, решта працює.
+4. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
+   перевірки. Правило lifecycle — запасний варіант, якщо Cron колись не спрацює:
+   ```bash
+   npx wrangler r2 bucket lifecycle add 3ds-ua-hub-files incoming-cleanup --prefix incoming/ --expire-days 14
+   ```
+5. Міграція й деплой:
+   ```bash
+   npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0009_submissions.sql ✅
+   npx wrangler deploy
+   curl -s https://3ds-ua-hub.<акаунт>.workers.dev/v1/upload/status   # очікуй {"open":true,...}
+   ```
+
+Закрити прийом: `vars.UPLOADS_ENABLED` будь-що, крім `"true"`, і `wrangler deploy`. Форма
+закривається й сама, коли в R2 лишилося б менше 1 ГБ вільного місця з 10 ГБ.
 
 ## Чому HTTP, а не HTTPS
 

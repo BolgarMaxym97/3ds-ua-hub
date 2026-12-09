@@ -3,16 +3,19 @@ import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
 import { serveFile } from "./files";
+import { outbound } from "./outbound";
+import { handleSubmissions, sweep } from "./submissions";
 
 // GET      /v1/catalog  - published translations, signed (X-Signature) - catalog.ts
 // GET|HEAD /v1/f/<key>  - a file from R2, with Range - files.ts
 // GET|HEAD /v1/fallback/<slug>/<TID> - a patch's game from the server its link names - fallback.ts
 // POST     /v1/event    - one stats report from the app; 204, the app does not read the answer
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
+// /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
 // anything else: the website (wrangler.jsonc "assets"), which never reaches this code
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
 
     if (pathname === "/v1/health") return only(request, ["GET"]) ?? new Response("ok");
@@ -25,8 +28,17 @@ export default {
       return only(request, ["GET", "HEAD"]) ?? serveFallback(request, env.DB, fallback.slug, fallback.tid);
     }
     if (pathname === "/v1/event") return only(request, ["POST"]) ?? event(request, env);
+    if (pathname === "/v1/upload/status" || pathname.startsWith("/v1/submissions")) {
+      const response = await handleSubmissions(request, env, ctx, outbound(env));
+      if (response) return response;
+    }
     if (pathname === "/dl/3ds-ua-hub.cia") return only(request, ["GET", "HEAD"]) ?? serveLatestCia();
     return new Response(null, { status: 404 });
+  },
+
+  // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2.
+  async scheduled(_controller, env): Promise<void> {
+    await sweep(env);
   },
 } satisfies ExportedHandler<Env>;
 

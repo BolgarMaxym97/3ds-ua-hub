@@ -26,7 +26,23 @@
 	},
 	"vars": {
 		// How long one built catalog is served from memory (src/index.ts); the tests set 0.
-		"CATALOG_CACHE_SECONDS": "60"
+		"CATALOG_CACHE_SECONDS": "60",
+		// "true" opens the upload form (src/submissions.ts); anything else closes it.
+		"UPLOADS_ENABLED": "true",
+		// Public half of the Turnstile widget. This one is Cloudflare's test key that always passes:
+		// replace it with the real widget's site key before deploying (docs/DEPLOY.md).
+		"TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+		// Sender of the status letters, verified in Brevo.
+		"EMAIL_FROM": "bolgar.maxym@gmail.com"
+	},
+	// Per IP and minute: starting a submission, and everything else under /v1/submissions.
+	"ratelimits": [
+		{ "name": "SUBMIT_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+		{ "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
+	],
+	// Hourly: expire stale submissions and measure R2 (src/submissions.ts sweep).
+	"triggers": {
+		"crons": ["0 * * * *"]
 	},
 	"d1_databases": [
 		{

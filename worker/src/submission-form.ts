@@ -1,0 +1,167 @@
+// What the upload form sends, and the rules it must meet. The website runs these before it sends
+// anything, the Worker again on what it receives; both show the same messages.
+
+import { IMAGES } from "./validate/content";
+
+export const MAX_PATCH_BYTES = 50 * 1024 * 1024;
+export const REGIONS = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN"] as const;
+export type Region = (typeof REGIONS)[number];
+
+export interface SubmissionMeta {
+  title: string;
+  version: string;
+  authors: string;
+  authors_url: string | null;
+  description: string;
+  changelog: string | null;
+  text_pct: number | null;
+  textures_pct: number | null;
+}
+
+export interface SubmissionVariant {
+  tid: string;
+  region: Region;
+}
+
+export interface DeclaredFile {
+  size: number;
+  sha256: string;
+}
+
+export interface SubmissionForm {
+  meta: SubmissionMeta;
+  email: string;
+  variants: SubmissionVariant[];
+  files: { patch: DeclaredFile; icon: DeclaredFile; banner: DeclaredFile };
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+export const PARTS = ["patch", "icon", "banner"] as const;
+export type Part = (typeof PARTS)[number];
+
+export const PART_LIMITS: Record<Part, number> = {
+  patch: MAX_PATCH_BYTES,
+  icon: IMAGES.icon.maxBytes,
+  banner: IMAGES.banner.maxBytes,
+};
+
+const APP_TID = /^00040000[0-9A-F]{8}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const VERSION = /^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$/;
+const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+// Control characters, zero-width ones and bidi overrides: they hide or reorder text in the catalog.
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F​-‏‪-‮⁠-⁩﻿]/g;
+
+export function clean(value: unknown, multiline = false): string {
+  if (typeof value !== "string") return "";
+  let text = value.replace(/\r\n?/g, "\n").replace(INVISIBLE, "");
+  if (!multiline) text = text.replace(/\n/g, " ");
+  return text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// The catalog's key for a translation: from the game's title, Latin letters and digits only.
+export function slugify(title: string): string {
+  return title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/, "");
+}
+
+function percent(value: unknown): number | null | undefined {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 100 ? n : undefined;
+}
+
+// Cleans what came in and lists what is wrong with it; `form` is only set when nothing is.
+export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: FieldError[] } {
+  const errors: FieldError[] = [];
+  const add = (field: string, message: string) => errors.push({ field, message });
+  const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const m = (typeof body.meta === "object" && body.meta !== null ? body.meta : {}) as Record<string, unknown>;
+
+  const meta: SubmissionMeta = {
+    title: clean(m.title),
+    version: clean(m.version),
+    authors: clean(m.authors),
+    authors_url: clean(m.authors_url) || null,
+    description: clean(m.description, true),
+    changelog: clean(m.changelog, true) || null,
+    text_pct: null,
+    textures_pct: null,
+  };
+  if (meta.title.length < 2 || meta.title.length > 80) add("title", "Назва гри: від 2 до 80 символів.");
+  else if (slugify(meta.title).length < 2) add("title", "Вкажіть оригінальну назву гри латиницею, як на коробці.");
+  if (!VERSION.test(meta.version)) add("version", "Версія у форматі 1.0 або 1.0.0.");
+  if (meta.authors.length < 2 || meta.authors.length > 120) add("authors", "Автори: від 2 до 120 символів.");
+  if (meta.authors_url !== null && !isHttpsUrl(meta.authors_url)) add("authors_url", "Посилання має починатися з https:// і бути не довшим за 200 символів.");
+  if (meta.description.length < 20 || meta.description.length > 2000) add("description", "Опис: від 20 до 2000 символів.");
+  if (meta.changelog !== null && meta.changelog.length > 2000) add("changelog", "«Що нового»: до 2000 символів.");
+  const text = percent(m.text_pct);
+  const textures = percent(m.textures_pct);
+  if (text === undefined) add("text_pct", "Відсоток тексту — ціле число від 0 до 100.");
+  else meta.text_pct = text;
+  if (textures === undefined) add("textures_pct", "Відсоток текстур — ціле число від 0 до 100.");
+  else meta.textures_pct = textures;
+
+  const email = clean(body.email).toLowerCase();
+  if (email.length > 254 || !EMAIL.test(email)) add("email", "Вкажіть справжню адресу пошти.");
+
+  const variants: SubmissionVariant[] = [];
+  const rawVariants = Array.isArray(body.variants) ? body.variants : [];
+  if (rawVariants.length === 0 || rawVariants.length > 8) add("variants", "Потрібно від 1 до 8 ігор (TID) в архіві.");
+  const seen = new Set<string>();
+  for (const v of rawVariants.slice(0, 8)) {
+    const item = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
+    const tid = typeof item.tid === "string" ? item.tid.toUpperCase() : "";
+    const region = item.region as Region;
+    if (!APP_TID.test(tid)) add("variants", `${tid || "TID"}: це не звичайна гра 3DS.`);
+    else if (seen.has(tid)) add("variants", `${tid} вказано двічі.`);
+    else if (!REGIONS.includes(region)) add("variants", `${tid}: виберіть регіон гри.`);
+    else variants.push({ tid, region });
+    seen.add(tid);
+  }
+
+  const rawFiles = (typeof body.files === "object" && body.files !== null ? body.files : {}) as Record<string, unknown>;
+  const files = {} as SubmissionForm["files"];
+  for (const part of PARTS) {
+    const f = (typeof rawFiles[part] === "object" && rawFiles[part] !== null ? rawFiles[part] : {}) as Record<string, unknown>;
+    const size = f.size;
+    const sha256 = f.sha256;
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > PART_LIMITS[part]) {
+      add(part, `${PART_LABELS[part]}: розмір до ${formatLimit(PART_LIMITS[part])}.`);
+    } else if (typeof sha256 !== "string" || !SHA256.test(sha256)) {
+      add(part, `${PART_LABELS[part]}: немає контрольної суми.`);
+    } else {
+      files[part] = { size, sha256 };
+    }
+  }
+
+  if (body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
+  return { form: errors.length === 0 ? { meta, email, variants, files } : null, errors };
+}
+
+export const PART_LABELS: Record<Part, string> = { patch: "Архів", icon: "Іконка", banner: "Банер" };
+
+function isHttpsUrl(value: string): boolean {
+  if (value.length > 200) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname.includes(".") && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function formatLimit(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${bytes / 1024 / 1024} МБ` : `${bytes / 1024} КБ`;
+}

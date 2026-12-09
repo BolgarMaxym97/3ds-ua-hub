@@ -30,6 +30,16 @@ export function Header({ path }: { path: string }) {
             ),
           )}
         </nav>
+        {path.startsWith("/3ds") && (
+          <nav aria-label="Заявки" className="header__links">
+            <Link href="/3ds/my" className={path === "/3ds/my" ? "header__link header__link--active" : "header__link"}>
+              Мої заявки
+            </Link>
+            <Link href="/3ds/upload" className="button button--small">
+              Додати переклад
+            </Link>
+          </nav>
+        )}
       </div>
     </header>
   );

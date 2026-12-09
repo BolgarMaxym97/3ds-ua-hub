@@ -1,0 +1,429 @@
+// Translations people upload through the website.
+//
+// GET  /v1/upload/status                    - is the form open: {open, reason, turnstile}
+// POST /v1/submissions                      - Turnstile + the form; reserves space -> {id, token, slug}
+// PUT  /v1/submissions/<id>/<patch|icon|banner> - one file, streamed into R2 incoming/<id>/
+// POST /v1/submissions/<id>/finalize        - quick checks on what arrived -> validating
+// GET  /v1/submissions/<id>                 - status and report
+// GET  /v1/submissions/mine                 - every submission the hub_subs cookie lists
+//
+// <id> needs the token POST returned: as `Authorization: Bearer`, or from the cookie. The Worker
+// never unpacks the archive (10 ms of CPU): it reads the zip's directory with two range requests
+// and runs the same rules as the browser; the GitHub Action checks the bytes later.
+
+import { checkForm, PART_LIMITS, PARTS, slugify, type Part, type SubmissionForm, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
+import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
+import type { Outbound } from "./outbound";
+import { checkImage } from "./validate/content";
+import { checkStructure, type Issue } from "./validate/rules";
+import { locateDirectory, parseDirectory, TAIL_SIZE, ZipError } from "./validate/zip";
+
+const COOKIE = "hub_subs";
+const COOKIE_MAX = 20;
+const ID = /^[0-9a-f]{16}$/;
+const TOKEN = /^uah_[A-Za-z0-9_-]{32}$/;
+const MAX_FORM_BYTES = 16 * 1024;
+const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
+const RESERVE_MINUTES = 60; // to send the three files
+const VALIDATE_MINUTES = 30; // for the GitHub Action to answer
+
+const CONTENT_TYPES: Record<Part, string> = { patch: "application/zip", icon: "image/png", banner: "image/png" };
+
+export function incomingKey(id: string, part: Part): string {
+  return `incoming/${id}/${part}.${part === "patch" ? "zip" : "png"}`;
+}
+
+interface Row {
+  id: string;
+  kind: "new" | "update";
+  slug: string;
+  status: string;
+  meta_json: string;
+  variants_json: string;
+  patch_size: number;
+  patch_sha256: string;
+  icon_size: number;
+  icon_sha256: string;
+  banner_size: number;
+  banner_sha256: string;
+  report_json: string | null;
+  reject_reason: string | null;
+  token_hash: string;
+  email: string | null;
+  created_at: string;
+  updated_at: string;
+  expires_at: string | null;
+}
+
+export interface Report {
+  issues: Issue[];
+  entries: number;
+  unpacked: number;
+  titles: { tid: string; files: number; size: number }[];
+}
+
+export async function handleSubmissions(request: Request, env: Env, ctx: ExecutionContext, out: Outbound): Promise<Response | null> {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/v1/upload/status") return request.method === "GET" ? uploadStatus(env) : notAllowed(["GET"]);
+  if (pathname === "/v1/submissions") return request.method === "POST" ? create(request, env, out) : notAllowed(["POST"]);
+  if (pathname === "/v1/submissions/mine") return request.method === "GET" ? mine(request, env) : notAllowed(["GET"]);
+
+  const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|finalize))?$/.exec(pathname);
+  if (!match) return null;
+  const [, id, action] = match;
+  if (!(await allowed(env.API_LIMIT, request))) return fail(429, "RATE_LIMIT", "Забагато запитів. Зачекайте хвилину.");
+  if (action === undefined) return request.method === "GET" ? status(request, env, id) : notAllowed(["GET"]);
+  if (action === "finalize") return request.method === "POST" ? finalize(request, env, ctx, out, id) : notAllowed(["POST"]);
+  return request.method === "PUT" ? upload(request, env, id, action as Part) : notAllowed(["PUT"]);
+}
+
+async function uploadStatus(env: Env): Promise<Response> {
+  const usage = await readUsage(env);
+  const reason = closedReason(env, usage, PART_LIMITS.patch + PART_LIMITS.icon + PART_LIMITS.banner);
+  return json({ open: reason === null, reason, turnstile: env.TURNSTILE_SITE_KEY }, 200, { "Cache-Control": "no-store" });
+}
+
+async function create(request: Request, env: Env, out: Outbound): Promise<Response> {
+  if (!(await allowed(env.SUBMIT_LIMIT, request))) return fail(429, "RATE_LIMIT", "Забагато спроб. Зачекайте хвилину.");
+  if (!env.IP_SALT_KEY) return fail(503, "MISCONFIGURED", "Завантаження ще не налаштоване.");
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_FORM_BYTES) return fail(413, "FORM_TOO_LARGE", "Форма завелика.");
+  const text = await request.text();
+  if (text.length > MAX_FORM_BYTES) return fail(413, "FORM_TOO_LARGE", "Форма завелика.");
+
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return fail(400, "BAD_JSON", "Не вдалося прочитати форму.");
+  }
+  const { form, errors } = checkForm(raw);
+  if (!form) return json({ error: "BAD_FORM", message: errors[0].message, errors }, 400);
+
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!(await out.verifyTurnstile(typeof raw.turnstile === "string" ? raw.turnstile : "", ip))) {
+    return fail(403, "TURNSTILE", "Перевірка «я не робот» не пройшла. Оновіть сторінку й спробуйте ще раз.");
+  }
+
+  const declared = form.files.patch.size + form.files.icon.size + form.files.banner.size;
+  const reason = closedReason(env, await readUsage(env), declared);
+  if (reason) return json({ error: "CLOSED", reason, message: CLOSED_MESSAGES[reason] }, 503);
+
+  const ipHash = await hmac(env.IP_SALT_KEY, `${today()}|${ip ?? "none"}`);
+  const sent = await env.DB.prepare("SELECT COUNT(*) AS n FROM submissions WHERE ip_hash = ?").bind(ipHash).first<{ n: number }>();
+  if ((sent?.n ?? 0) >= MAX_PER_IP_DAY) {
+    return fail(429, "DAILY_LIMIT", `З однієї адреси можна надіслати ${MAX_PER_IP_DAY} заявки на добу. Спробуйте завтра або напишіть мені.`);
+  }
+
+  const slug = slugFor(form.meta);
+  const taken = await env.DB.batch([
+    env.DB.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(slug),
+    env.DB.prepare("SELECT 1 FROM submissions WHERE slug = ? AND status IN ('reserved', 'validating', 'review')").bind(slug),
+  ]);
+  if (taken[0].results.length > 0) {
+    return fail(409, "SLUG_TAKEN", "Переклад цієї гри вже є в каталозі. Якщо він ваш, надішліть оновлення з токеном власника; якщо ні — напишіть мені.");
+  }
+  if (taken[1].results.length > 0) return fail(409, "SLUG_PENDING", "Заявка на цю гру вже чекає на перевірку. Напишіть мені, якщо це не ваша.");
+
+  const id = randomHex(8);
+  const token = `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
+  await insert(env.DB, { id, slug, form, tokenHash: await sha256hex(token), ipHash });
+
+  const headers = { "Set-Cookie": cookieWith(request, id, token) };
+  return json({ id, token, slug }, 201, headers);
+}
+
+async function insert(db: D1Database, s: { id: string; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string }): Promise<void> {
+  const { form } = s;
+  await db
+    .prepare(
+      `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256,
+                                banner_size, banner_sha256, token_hash, email, ip_hash, expires_at)
+       VALUES (?, 'new', ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      s.id, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
+      form.files.patch.size, form.files.patch.sha256, form.files.icon.size, form.files.icon.sha256,
+      form.files.banner.size, form.files.banner.sha256, s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
+    )
+    .run();
+}
+
+async function upload(request: Request, env: Env, id: string, part: Part): Promise<Response> {
+  const auth = await authorize(request, env, id);
+  if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено.");
+  const { row } = auth;
+  if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Час на завантаження файлів минув. Почніть заявку заново.");
+
+  const size = row[`${part}_size`];
+  if (Number(request.headers.get("Content-Length")) !== size || request.body === null) {
+    return fail(400, "SIZE_MISMATCH", `${part}: розмір не той, що в заявці.`);
+  }
+  try {
+    // R2 compares the bytes with the sha256 itself, so this Worker only passes the stream through.
+    await env.FILES.put(incomingKey(id, part), request.body, {
+      sha256: row[`${part}_sha256`],
+      httpMetadata: { contentType: CONTENT_TYPES[part] },
+    });
+  } catch {
+    return fail(400, "CHECKSUM", `${part}: файл пошкодився під час завантаження. Спробуйте ще раз.`);
+  }
+  return new Response(null, { status: 204 });
+}
+
+async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: Outbound, id: string): Promise<Response> {
+  const auth = await authorize(request, env, id);
+  if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено.");
+  const { row, token } = auth;
+  if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Заявку вже надіслано або час на неї минув.");
+
+  const heads = await Promise.all(PARTS.map((part) => env.FILES.head(incomingKey(id, part))));
+  const missing = PARTS.filter((part, i) => heads[i]?.size !== row[`${part}_size`]);
+  if (missing.length > 0) return json({ error: "MISSING_FILES", message: "Не всі файли завантажено.", missing }, 409);
+
+  const report = await quickCheck(env.FILES, id, row);
+  if (report.issues.some((issue) => issue.level === "error")) {
+    await env.DB.prepare(
+      `UPDATE submissions SET status = 'failed', report_json = ?, email = NULL, expires_at = NULL,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
+    ).bind(JSON.stringify(report), id).run();
+    ctx.waitUntil(removeIncoming(env.FILES, id));
+    return json({ error: "CHECK_FAILED", message: "Архів не пройшов перевірку.", issues: report.issues }, 422);
+  }
+
+  await env.DB.prepare(
+    `UPDATE submissions SET status = 'validating', report_json = ?, expires_at = ?,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
+  ).bind(JSON.stringify(report), isoIn(VALIDATE_MINUTES), id).run();
+
+  if (row.email) {
+    const link = `${new URL(request.url).origin}/3ds/submission/${id}?t=${token}`;
+    ctx.waitUntil(out.sendEmail(row.email, `Заявку #${id} прийнято — UA HUB`, acceptedLetter(id, link)));
+  }
+  return json({ status: "validating" });
+}
+
+// The zip's directory and the two pictures: the same rules the browser ran, on what really arrived.
+export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json">): Promise<Report> {
+  const report: Report = { issues: [], entries: 0, unpacked: 0, titles: [] };
+  try {
+    const key = incomingKey(id, "patch");
+    const tail = await readRange(bucket, key, { suffix: Math.min(TAIL_SIZE, row.patch_size) });
+    const location = locateDirectory(tail, row.patch_size);
+    if (location.size > MAX_DIRECTORY_BYTES) throw new ZipError("ZIP_TOO_MANY", "Зміст архіву завеликий.");
+    const directory = await readRange(bucket, key, { offset: location.offset, length: location.size });
+    const structure = checkStructure(parseDirectory(directory, location.count));
+    report.issues.push(...structure.issues);
+    report.entries = structure.entryCount;
+    report.unpacked = structure.unpackedSize;
+    report.titles = structure.titles.map((t) => ({ tid: t.tid, files: t.files.length, size: t.size }));
+
+    const declared = (JSON.parse(row.variants_json) as SubmissionVariant[]).map((v) => v.tid).sort();
+    const found = report.titles.map((t) => t.tid).sort();
+    if (declared.join() !== found.join()) {
+      report.issues.push({ level: "error", code: "TID_MISMATCH", message: `В архіві ігри ${found.join(", ") || "не знайдено"}, а в заявці — ${declared.join(", ")}.` });
+    }
+  } catch (e) {
+    if (!(e instanceof ZipError)) throw e;
+    report.issues.push({ level: "error", code: e.code, message: e.message });
+  }
+  for (const kind of ["icon", "banner"] as const) {
+    const object = await bucket.get(incomingKey(id, kind));
+    if (object) report.issues.push(...checkImage(kind, new Uint8Array(await object.arrayBuffer())));
+  }
+  return report;
+}
+
+async function readRange(bucket: R2Bucket, key: string, range: R2Range): Promise<Uint8Array> {
+  const object = await bucket.get(key, { range });
+  if (!object) throw new ZipError("ZIP_NOT_FOUND", "Архів не знайдено.");
+  return new Uint8Array(await object.arrayBuffer());
+}
+
+async function status(request: Request, env: Env, id: string): Promise<Response> {
+  const auth = await authorize(request, env, id);
+  if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено або посилання неповне.");
+  // Opened from the letter on another device: from now on it is listed in «Мої заявки» there too.
+  const headers: Record<string, string> = { "Cache-Control": "no-store" };
+  if (auth.fromHeader) headers["Set-Cookie"] = cookieWith(request, id, auth.token);
+  return json(view(auth.row), 200, headers);
+}
+
+async function mine(request: Request, env: Env): Promise<Response> {
+  if (!(await allowed(env.API_LIMIT, request))) return fail(429, "RATE_LIMIT", "Забагато запитів. Зачекайте хвилину.");
+  const entries = readCookie(request);
+  if (entries.length === 0) return json({ items: [] }, 200, { "Cache-Control": "no-store" });
+
+  const { results } = await env.DB.prepare(`SELECT * FROM submissions WHERE id IN (${entries.map(() => "?").join(", ")})`)
+    .bind(...entries.map((e) => e.id))
+    .all<Row>();
+  const rows = new Map(results.map((r) => [r.id, r]));
+  const valid: { id: string; token: string; row: Row }[] = [];
+  for (const entry of entries) {
+    const row = rows.get(entry.id);
+    if (row && row.token_hash === (await sha256hex(entry.token))) valid.push({ ...entry, row });
+  }
+  const headers: Record<string, string> = { "Cache-Control": "no-store" };
+  if (valid.length !== entries.length) headers["Set-Cookie"] = cookieHeader(request, valid);
+  return json({ items: valid.map((v) => view(v.row)) }, 200, headers);
+}
+
+// What the author sees: never the email, the hashes or the token.
+function view(row: Row) {
+  const meta = JSON.parse(row.meta_json) as SubmissionMeta;
+  const report = row.report_json ? (JSON.parse(row.report_json) as Report) : null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    slug: row.slug,
+    status: row.status,
+    title: meta.title,
+    version: meta.version,
+    authors: meta.authors,
+    variants: JSON.parse(row.variants_json) as SubmissionVariant[],
+    created: row.created_at,
+    updated: row.updated_at,
+    reason: row.reject_reason,
+    issues: report?.issues ?? [],
+  };
+}
+
+export type SubmissionView = ReturnType<typeof view>;
+
+// Expired reservations and checks that never answered; then a fresh measure of R2. The hourly Cron.
+export async function sweep(env: Env): Promise<void> {
+  const now = isoIn(0);
+  const { results } = await env.DB.prepare(
+    "SELECT id, status FROM submissions WHERE status IN ('reserved', 'validating') AND expires_at < ?",
+  ).bind(now).all<{ id: string; status: string }>();
+  if (results.length > 0) {
+    await env.DB.batch(
+      results.map((r) =>
+        env.DB.prepare(
+          `UPDATE submissions SET status = ?, reject_reason = ?, email = NULL, expires_at = NULL,
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = ?`,
+        ).bind(
+          r.status === "reserved" ? "expired" : "failed",
+          r.status === "reserved" ? "Файли не надійшли вчасно." : "Автоматична перевірка не завершилась. Надішліть заявку ще раз або напишіть мені.",
+          r.id,
+          r.status,
+        ),
+      ),
+    );
+    for (const r of results) await removeIncoming(env.FILES, r.id);
+  }
+  await recordUsage(env);
+}
+
+export async function removeIncoming(bucket: R2Bucket, id: string): Promise<void> {
+  await bucket.delete(PARTS.map((part) => incomingKey(id, part)));
+}
+
+// --- token and cookie
+
+async function authorize(request: Request, env: Env, id: string): Promise<{ row: Row; token: string; fromHeader: boolean } | null> {
+  const header = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
+  const token = header ?? readCookie(request).find((e) => e.id === id)?.token;
+  if (!token || !TOKEN.test(token)) return null;
+  const row = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first<Row>();
+  if (!row || row.token_hash !== (await sha256hex(token))) return null;
+  return { row, token, fromHeader: header !== undefined };
+}
+
+function readCookie(request: Request): { id: string; token: string }[] {
+  const raw = (request.headers.get("Cookie") ?? "")
+    .split(/;\s*/)
+    .find((c) => c.startsWith(`${COOKIE}=`))
+    ?.slice(COOKIE.length + 1);
+  if (!raw) return [];
+  const entries: { id: string; token: string }[] = [];
+  for (const pair of raw.split("~")) {
+    const [id, token] = pair.split(".");
+    if (ID.test(id ?? "") && TOKEN.test(token ?? "") && !entries.some((e) => e.id === id)) entries.push({ id, token });
+  }
+  return entries.slice(0, COOKIE_MAX);
+}
+
+function cookieWith(request: Request, id: string, token: string): string {
+  return cookieHeader(request, [{ id, token }, ...readCookie(request).filter((e) => e.id !== id)]);
+}
+
+// HttpOnly: scripts on the page never see the tokens. Path: only the submission routes get it.
+function cookieHeader(request: Request, entries: { id: string; token: string }[]): string {
+  const value = entries.slice(0, COOKIE_MAX).map((e) => `${e.id}.${e.token}`).join("~");
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  const age = entries.length === 0 ? 0 : 365 * 24 * 60 * 60;
+  return `${COOKIE}=${value}; Path=/v1/submissions; Max-Age=${age}; HttpOnly; SameSite=Strict${secure}`;
+}
+
+// --- small helpers
+
+const CLOSED_MESSAGES = {
+  disabled: "Прийом перекладів тимчасово вимкнено. Напишіть мені — додам вручну.",
+  full: "У сховищі закінчується місце. Напишіть мені — додам переклад вручну.",
+  busy: "Зараз на перевірці багато заявок. Спробуйте за кілька годин або напишіть мені.",
+} as const;
+
+function slugFor(meta: SubmissionMeta): string {
+  return slugify(meta.title);
+}
+
+async function allowed(limiter: RateLimit, request: Request): Promise<boolean> {
+  const { success } = await limiter.limit({ key: request.headers.get("CF-Connecting-IP") ?? "none" });
+  return success;
+}
+
+function expired(row: Row): boolean {
+  return row.expires_at !== null && row.expires_at < isoIn(0);
+}
+
+function isoIn(minutes: number): string {
+  return new Date(Date.now() + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...headers } });
+}
+
+function fail(status: number, error: string, message: string): Response {
+  return json({ error, message }, status);
+}
+
+function notAllowed(methods: string[]): Response {
+  return new Response(null, { status: 405, headers: { Allow: methods.join(", ") } });
+}
+
+function acceptedLetter(id: string, link: string): string {
+  return [
+    `Вашу заявку #${id} на переклад прийнято. Зараз її автоматично перевіряють, потім перегляне модератор.`,
+    "",
+    `Статус заявки: ${link}`,
+    "",
+    "Посилання відкриває заявку без пароля, тож не пересилайте його.",
+    "Якщо ви нічого не надсилали, просто проігноруйте цей лист.",
+    "",
+    "UA HUB — українські переклади ігор",
+  ].join("\n");
+}
+
+function randomHex(bytes: number): string {
+  return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function sha256hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function hmac(key: string, text: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

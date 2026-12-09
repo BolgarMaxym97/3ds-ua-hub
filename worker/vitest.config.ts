@@ -14,6 +14,7 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             SIGNING_KEY: JSON.stringify(await crypto.subtle.exportKey("jwk", keys.privateKey)),
             CATALOG_CACHE_SECONDS: "0", // every test seeds its own rows and must see them
+            IP_SALT_KEY: "test-salt",
             TEST_PUBLIC_KEY: JSON.stringify(await crypto.subtle.exportKey("jwk", keys.publicKey)),
           },
         },

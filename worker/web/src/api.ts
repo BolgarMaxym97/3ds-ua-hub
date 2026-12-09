@@ -33,12 +33,14 @@ export interface CatalogItem {
   variants: Variant[];
 }
 
+const byTitle = new Intl.Collator("uk", { sensitivity: "base", numeric: true });
+
 export async function fetchCatalog(api: string, signal?: AbortSignal): Promise<CatalogItem[]> {
   const response = await fetch(`${api}/catalog`, { signal });
   if (!response.ok) throw new Error(`CATALOG_HTTP_${response.status}`);
   const body = (await response.json()) as { items: CatalogItem[] };
-  // Pinned ones first, as in the app; the Worker already orders the rest by last update.
-  return [...body.items].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  // Alphabetical by title: what a visitor looks a game up by.
+  return [...body.items].sort((a, b) => byTitle.compare(a.title, b.title));
 }
 
 // The sha256 in the query only busts the browser cache when the picture changes;
