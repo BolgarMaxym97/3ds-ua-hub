@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { checkForm, PART_LIMITS, REGIONS, type FieldError, type Part, type Region, type SubmissionMeta } from "../../../src/submission-form";
+import { checkForm, parseGameVersion, PART_LIMITS, REGIONS, type FieldError, type Part, type Region, type SubmissionMeta } from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
 import { checkPatch, checkPicture, mb, type PatchCheck } from "../checkFiles";
 import type { ContactReason } from "../components/ContactModal";
@@ -26,6 +26,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [icon, setIcon] = useState<Picked<PictureCheck> | null>(null);
   const [banner, setBanner] = useState<Picked<PictureCheck> | null>(null);
   const [regions, setRegions] = useState<Record<string, Region | "">>({});
+  const [versions, setVersions] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<FieldError[]>([]);
@@ -48,6 +49,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
       const check = await checkPatch(file);
       setPatch({ file, check });
       setRegions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? ""])));
+      setVersions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? "0"])));
     } else {
       const set = part === "icon" ? setIcon : setBanner;
       set({ file, check: null });
@@ -58,7 +60,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? [])];
   const filesReady =
     !!patch?.check && !!icon?.check && !!banner?.check && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
-  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid]);
+  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && parseGameVersion(versions[tid]) !== null);
 
   const change = (field: keyof MetaFields, value: string) => {
     setMeta((old) => ({ ...old, [field]: value }));
@@ -73,7 +75,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     textures_pct: meta.textures_pct === "" ? null : Number(meta.textures_pct),
   });
 
-  const variants = () => (patch?.check?.tids ?? []).map((tid) => ({ tid, region: regions[tid] as Region }));
+  const variants = () => (patch?.check?.tids ?? []).map((tid) => ({ tid, region: regions[tid] as Region, game_version: parseGameVersion(versions[tid]) ?? 0 }));
 
   const toSend = () => {
     if (!patch?.check || !icon?.check || !banner?.check) return null;
@@ -173,20 +175,33 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
 
           {filesReady && (
             <fieldset className="regions">
-              <legend>Регіон кожної гри</legend>
+              <legend>Регіон і версія кожної гри</legend>
               {patch!.check!.tids.map((tid) => (
-                <label key={tid} className="regions__row">
+                <div key={tid} className="regions__row">
                   <span className="mono">{tid}</span>
-                  <select value={regions[tid] ?? ""} onChange={(e) => setRegions({ ...regions, [tid]: e.target.value as Region })}>
-                    <option value="">— виберіть —</option>
-                    {REGIONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  <div className="regions__fields">
+                    <label>
+                      <span className="visually-hidden">Регіон {tid}</span>
+                      <select value={regions[tid] ?? ""} onChange={(e) => setRegions({ ...regions, [tid]: e.target.value as Region })}>
+                        <option value="">— регіон —</option>
+                        {REGIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={parseGameVersion(versions[tid]) === null ? "regions__version regions__version--bad" : "regions__version"}>
+                      <span className="small muted">Оновлення гри</span>
+                      <input className="mono" value={versions[tid] ?? "0"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
+                    </label>
+                  </div>
+                </div>
               ))}
+              <p className="small muted">
+                Версія оновлення гри, під яку зроблено патч: <b>0</b> — гра без оновлень. Інакше — як показує FBI → Titles → оновлення гри (0004000E…)
+                → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть поставити патч на іншу версію: так code.ips не зламає гру.
+              </p>
             </fieldset>
           )}
 

@@ -130,7 +130,7 @@ async function validating(): Promise<string> {
     agree: true,
     email: "author@example.com",
     meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version: "1.0.0", authors: "Хтось", description: "Перекладено всю гру повністю." },
-    variants: [{ tid: TID, region: "EUR" }],
+    variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
     files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
   };
   const created = (await (await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) })).json()) as { id: string; token: string };
@@ -255,6 +255,7 @@ describe("moderation", () => {
     expect(tg.map((c) => c.method)).toEqual(["sendMediaGroup", "sendMessage", "sendMessage", "sendDocument"]);
     const text = (tg[1].body as { text: string }).text;
     expect(text).toContain(`#${id}`);
+    expect(text).toContain("гра v1.1.0");
     expect(text).toContain("&lt;b&gt;code.ips&lt;/b&gt;"); // the form's and the checker's text never becomes markup
     expect(text).toMatch(/\/v1\/mod\/[0-9a-f]{16}\/0004000000053F00\.zip\?e=\d+&s=[0-9a-f]{64}/);
     expect(JSON.stringify((tg[1].body as { reply_markup: unknown }).reply_markup)).toContain(`pub:${id}`);
@@ -286,8 +287,8 @@ describe("moderation", () => {
     expect((await status(id))?.status).toBe("published");
     const t = await env.DB.prepare("SELECT published, version, owner_token_hash, icon_sha256 FROM translations WHERE slug = ?").bind(row!.slug).first();
     expect(t).toMatchObject({ published: 1, version: "1.0.0", owner_token_hash: row!.token_hash });
-    const v = await env.DB.prepare("SELECT region, title_id, file_key FROM variants WHERE slug = ?").bind(row!.slug).first();
-    expect(v).toEqual({ region: "EUR", title_id: TID, file_key: `${row!.slug}/patch/1.0.0/eur.zip` });
+    const v = await env.DB.prepare("SELECT region, title_id, game_version, file_key FROM variants WHERE slug = ?").bind(row!.slug).first();
+    expect(v).toEqual({ region: "EUR", title_id: TID, game_version: 1040, file_key: `${row!.slug}/patch/1.0.0/eur.zip` });
     expect(await env.FILES.head(`${row!.slug}/patch/1.0.0/eur.zip`)).not.toBeNull();
     expect(await env.FILES.head(`${row!.slug}/icon.png`)).not.toBeNull();
     expect(await env.FILES.head(outKey(id, `${TID}.zip`))).toBeNull(); // incoming/ cleaned

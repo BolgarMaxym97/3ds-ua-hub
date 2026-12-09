@@ -205,3 +205,8 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
   .form__pair { grid-template-columns: 1fr; }
   .steps { font-size: 11px; }
 }
+.regions__fields { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.regions__version { display: flex; align-items: center; gap: 8px; }
+.regions__version input { width: 90px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 42px; font-size: 14px; }
+.regions__version--bad input { border-color: var(--red); }
+.regions p { margin: 0; }

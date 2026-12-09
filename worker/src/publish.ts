@@ -64,8 +64,8 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     ),
     ...variants.map((v, i) =>
       env.DB.prepare(
-        "INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?)",
-      ).bind(row.slug, v.region, v.tid, keys[i], built.get(v.tid)!.size, built.get(v.tid)!.sha256),
+        "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(row.slug, v.region, v.tid, v.game_version ?? 0, keys[i], built.get(v.tid)!.size, built.get(v.tid)!.sha256),
     ),
     env.DB.prepare(
       `UPDATE submissions SET status = 'published', email = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')

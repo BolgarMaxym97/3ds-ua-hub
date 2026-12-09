@@ -202,3 +202,18 @@ describe("submissions", () => {
     expect(await env.FILES.head(incomingKey(body.id, "icon"))).toBeNull();
   });
 });
+
+describe("game version", () => {
+  it("reads 0, the number, or the version FBI shows", async () => {
+    const { parseGameVersion, formatGameVersion } = await import("../src/submission-form");
+    expect(parseGameVersion(undefined)).toBe(0);
+    expect(parseGameVersion("0")).toBe(0);
+    expect(parseGameVersion("1.1.0")).toBe(1040);
+    expect(parseGameVersion("v2.0.3")).toBe(2051);
+    expect(parseGameVersion(1040)).toBe(1040);
+    expect(parseGameVersion("1.1")).toBeNull();
+    expect(parseGameVersion("1.99.0")).toBeNull();
+    expect(formatGameVersion(1040)).toBe("v1.1.0");
+    expect(formatGameVersion(0)).toBe("без оновлень");
+  });
+});

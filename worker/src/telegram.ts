@@ -9,7 +9,7 @@
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
-import type { SubmissionMeta, SubmissionVariant } from "./submission-form";
+import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
 import { fail, json, type Report, type SubmissionRow } from "./submissions";
 
 const LINK_DAYS = 7;
@@ -88,12 +88,12 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     `🆕 <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
     `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
     `Каталог: <code>${row.slug}</code>`,
-    `Текст ${meta.text_pct ?? "—"}% · текстури ${meta.textures_pct ?? "—"}%`,
+    `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
     s ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
     "",
     "<b>Ігри:</b>",
     ...(await Promise.all(
-      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>`),
+      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? 0)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>`),
     )),
   ];
   if (texts) lines.push("", "<b>Опис:</b>", escape(cut(meta.description, 500)));
@@ -205,6 +205,10 @@ function escape(text: string): string {
 
 function cut(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function pct(value: number | null): string {
+  return value === null ? "не вказано" : `${value}%`;
 }
 
 function mb(bytes: number): string {
