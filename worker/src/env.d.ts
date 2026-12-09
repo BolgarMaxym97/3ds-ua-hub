@@ -7,6 +7,9 @@ declare global {
     BREVO_API_KEY?: string; // status letters; without it none are sent
     GH_DISPATCH_TOKEN?: string; // fine-grained PAT, this repository only, Contents: write - starts the check
     VERDICT_HMAC?: string; // shared with the GitHub Action: signs its requests (src/action-auth.ts)
+    TG_BOT_TOKEN?: string; // the moderation bot, from @BotFather
+    TG_WEBHOOK_SECRET?: string; // setWebhook's secret_token: Telegram sends it back with each update
+    ADMIN_TG_ID?: string; // the moderator's numeric Telegram id: the only one whose buttons count
   }
 }
 

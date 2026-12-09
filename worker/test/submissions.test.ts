@@ -33,6 +33,7 @@ function fakeOutbound(turnstile = true) {
     verifyTurnstile: async () => turnstile,
     sendEmail: async (to, subject, text) => void mails.push({ to, subject, text }),
     dispatchValidation: async () => "skipped",
+    telegram: async () => null,
   };
   return { out, mails };
 }
@@ -195,7 +196,7 @@ describe("submissions", () => {
     const { body } = await start();
     await env.FILES.put(incomingKey(body.id, "icon"), ICON);
     await env.DB.prepare("UPDATE submissions SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?").bind(body.id).run();
-    await sweep(env);
+    await sweep(env, fakeOutbound().out);
     const row = await env.DB.prepare("SELECT status, email FROM submissions WHERE id = ?").bind(body.id).first();
     expect(row).toEqual({ status: "expired", email: null });
     expect(await env.FILES.head(incomingKey(body.id, "icon"))).toBeNull();

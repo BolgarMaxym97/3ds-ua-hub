@@ -1,4 +1,5 @@
-// The two services a submission talks to: Turnstile (is it a person?) and Brevo (status letters).
+// The services a submission talks to: Turnstile (is it a person?), Brevo (status letters), GitHub
+// (starts the full check) and the Telegram bot (the moderator).
 // src/submissions.ts takes them as arguments, so the tests replace both without the network.
 
 export interface Outbound {
@@ -6,6 +7,8 @@ export interface Outbound {
   sendEmail(to: string, subject: string, text: string): Promise<void>;
   // Starts the GitHub Action on a submission; "skipped" without a token (local dev).
   dispatchValidation(id: string): Promise<"ok" | "skipped" | "failed">;
+  // One Bot API call; null without a token (local dev) or when Telegram says no.
+  telegram(method: string, body: Record<string, unknown> | FormData): Promise<unknown>;
 }
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -57,6 +60,22 @@ export function outbound(env: Env): Outbound {
       });
       if (response.status !== 204) console.error(`github dispatch ${response.status}`);
       return response.status === 204 ? "ok" : "failed";
+    },
+
+    async telegram(method, body) {
+      if (!env.TG_BOT_TOKEN) return null;
+      const form = body instanceof FormData;
+      const response = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/${method}`, {
+        method: "POST",
+        headers: form ? {} : { "Content-Type": "application/json" },
+        body: form ? body : JSON.stringify(body),
+      });
+      const result = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown; description?: string } | null;
+      if (!result?.ok) {
+        console.error(`telegram ${method} ${response.status} ${result?.description ?? ""}`);
+        return null;
+      }
+      return result.result ?? true;
     },
   };
 }

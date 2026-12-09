@@ -9,6 +9,7 @@
 
 import { verifyRequest } from "./action-auth";
 import type { Outbound } from "./outbound";
+import { notifyModerator } from "./telegram";
 import { MAX_PATCH_BYTES, PART_LIMITS, PARTS, type Part, type SubmissionVariant } from "./submission-form";
 import { fail, incomingKey, isoIn, json, notAllowed, removeIncoming, type Report, type SubmissionRow } from "./submissions";
 import type { Issue } from "./validate/rules";
@@ -93,6 +94,8 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
       `UPDATE submissions SET status = 'review', report_json = ?, expires_at = NULL,
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'validating'`,
     ).bind(JSON.stringify(report), row.id).run();
+    const checked = { ...row, status: "review", report_json: JSON.stringify(report) };
+    ctx.waitUntil(notifyModerator(env, out, checked, new URL(request.url).origin));
     return json({ status: "review" });
   }
 

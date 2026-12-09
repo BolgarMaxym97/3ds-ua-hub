@@ -5,6 +5,7 @@ import { fallbackTarget, serveFallback } from "./fallback";
 import { serveFile } from "./files";
 import { outbound } from "./outbound";
 import { handleSubmissions, sweep } from "./submissions";
+import { handleTelegram } from "./telegram";
 
 // GET      /v1/catalog  - published translations, signed (X-Signature) - catalog.ts
 // GET|HEAD /v1/f/<key>  - a file from R2, with Range - files.ts
@@ -12,6 +13,7 @@ import { handleSubmissions, sweep } from "./submissions";
 // POST     /v1/event    - one stats report from the app; 204, the app does not read the answer
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
+// POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
 // anything else: the website (wrangler.jsonc "assets"), which never reaches this code
 export default {
@@ -32,13 +34,17 @@ export default {
       const response = await handleSubmissions(request, env, ctx, outbound(env));
       if (response) return response;
     }
+    if (pathname.startsWith("/v1/tg/") || pathname.startsWith("/v1/mod/")) {
+      const response = await handleTelegram(request, env, outbound(env));
+      if (response) return response;
+    }
     if (pathname === "/dl/3ds-ua-hub.cia") return only(request, ["GET", "HEAD"]) ?? serveLatestCia();
     return new Response(null, { status: 404 });
   },
 
   // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2.
   async scheduled(_controller, env): Promise<void> {
-    await sweep(env);
+    await sweep(env, outbound(env));
   },
 } satisfies ExportedHandler<Env>;
 

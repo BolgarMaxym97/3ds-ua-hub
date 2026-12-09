@@ -1,10 +1,12 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { zipSync, zlibSync, type Zippable } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_SHA256, signRequest } from "../src/action-auth";
 import { outKey } from "../src/action";
 import type { Outbound } from "../src/outbound";
+import { variantKeys } from "../src/publish";
+import { handleTelegram } from "../src/telegram";
 import { handleSubmissions, incomingKey } from "../src/submissions";
 import { crc32 } from "../src/validate/content";
 import { decodePng, deepCheck, sha256 } from "../src/validate/deep";
@@ -93,10 +95,15 @@ describe("deep check", () => {
 // --- the Worker's routes for the Action
 
 const mails: string[] = [];
+const tg: { method: string; body: Record<string, unknown> | FormData }[] = [];
 const out: Outbound = {
   verifyTurnstile: async () => true,
   sendEmail: async (_to, subject) => void mails.push(subject),
   dispatchValidation: async () => "ok",
+  telegram: async (method, body) => {
+    tg.push({ method, body });
+    return { message_id: 1 };
+  },
 };
 
 async function call(path: string, init: RequestInit = {}) {
@@ -141,8 +148,10 @@ async function status(id: string) {
 
 beforeEach(async () => {
   mails.length = 0;
+  tg.length = 0;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM submissions"),
+    env.DB.prepare("DELETE FROM translations"),
     env.DB.prepare("INSERT OR REPLACE INTO storage_usage (id, bytes, measured_at) VALUES (1, 0, '2026-12-09T00:00:00Z')"),
   ]);
 });
@@ -206,5 +215,111 @@ describe("action routes", () => {
     const id = await validating();
     await env.DB.prepare("UPDATE submissions SET status = 'review' WHERE id = ?").bind(id).run();
     expect((await signed("GET", `/v1/submissions/${id}/action/patch`)).status).toBe(409);
+  });
+});
+
+// --- moderation: the Action passes it, the bot shows it, a button decides
+
+async function reviewed(): Promise<string> {
+  const id = await validating();
+  const result = await deepCheck(PATCH, ICON, BANNER);
+  for (const v of result.variants) await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/banner.png`, result.banner!.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/filelist.txt`, bytes(result.filelist));
+  const verdict = JSON.stringify({
+    ok: true,
+    issues: [{ level: "warning", code: "HAS_CODE_IPS", message: "<b>code.ips</b> змінює код" }],
+    stats: result.stats,
+    tree: result.tree,
+    variants: result.variants.map(({ tid, size, sha256 }) => ({ tid, size, sha256 })),
+    icon: { size: result.icon!.size, sha256: result.icon!.sha256 },
+    banner: { size: result.banner!.size, sha256: result.banner!.sha256 },
+  });
+  expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
+  return id;
+}
+
+async function tap(data: string, from = 4242, secret = "test-webhook") {
+  const update = { callback_query: { id: "q1", from: { id: from }, data, message: { message_id: 7, chat: { id: 4242 } } } };
+  const ctx = createExecutionContext();
+  const request = new Request(`${BASE}/v1/tg/webhook`, { method: "POST", body: JSON.stringify(update), headers: { "X-Telegram-Bot-Api-Secret-Token": secret } });
+  const response = await handleTelegram(request, env, out);
+  await waitOnExecutionContext(ctx);
+  return response!;
+}
+
+describe("moderation", () => {
+  it("sends the moderator the pictures, the summary with buttons, the tree and the file list", async () => {
+    const id = await reviewed();
+    expect(tg.map((c) => c.method)).toEqual(["sendMediaGroup", "sendMessage", "sendMessage", "sendDocument"]);
+    const text = (tg[1].body as { text: string }).text;
+    expect(text).toContain(`#${id}`);
+    expect(text).toContain("&lt;b&gt;code.ips&lt;/b&gt;"); // the form's and the checker's text never becomes markup
+    expect(text).toMatch(/\/v1\/mod\/[0-9a-f]{16}\/0004000000053F00\.zip\?e=\d+&s=[0-9a-f]{64}/);
+    expect(JSON.stringify((tg[1].body as { reply_markup: unknown }).reply_markup)).toContain(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT notified_at FROM submissions WHERE id = ?").bind(id).first<{ notified_at: string }>();
+    expect(row?.notified_at).toBeTruthy();
+  });
+
+  it("serves the moderator's zip only by an unexpired, signed link", async () => {
+    await reviewed();
+    const link = new URL(/href="([^"]+)"/.exec((tg[1].body as { text: string }).text)![1].replace(/&amp;/g, "&"));
+    const ok = await handleTelegram(new Request(BASE + link.pathname + link.search), env, out);
+    expect(ok?.status).toBe(200);
+    const forged = await handleTelegram(new Request(`${BASE}${link.pathname}?e=${link.searchParams.get("e")}&s=${"0".repeat(64)}`), env, out);
+    expect(forged?.status).toBe(403);
+  });
+
+  it("ignores taps from anyone but the moderator and requests without the secret", async () => {
+    const id = await reviewed();
+    expect((await tap(`pub:${id}`, 1)).status).toBe(200);
+    expect((await tap(`pub:${id}`, 4242, "wrong")).status).toBe(401);
+    expect((await status(id))?.status).toBe("review");
+  });
+
+  it("publishes into the catalog with one tap", async () => {
+    const id = await reviewed();
+    const row = await env.DB.prepare("SELECT slug, token_hash FROM submissions WHERE id = ?").bind(id).first<{ slug: string; token_hash: string }>();
+    expect((await tap(`pub:${id}`)).status).toBe(200);
+
+    expect((await status(id))?.status).toBe("published");
+    const t = await env.DB.prepare("SELECT published, version, owner_token_hash, icon_sha256 FROM translations WHERE slug = ?").bind(row!.slug).first();
+    expect(t).toMatchObject({ published: 1, version: "1.0.0", owner_token_hash: row!.token_hash });
+    const v = await env.DB.prepare("SELECT region, title_id, file_key FROM variants WHERE slug = ?").bind(row!.slug).first();
+    expect(v).toEqual({ region: "EUR", title_id: TID, file_key: `${row!.slug}/patch/1.0.0/eur.zip` });
+    expect(await env.FILES.head(`${row!.slug}/patch/1.0.0/eur.zip`)).not.toBeNull();
+    expect(await env.FILES.head(`${row!.slug}/icon.png`)).not.toBeNull();
+    expect(await env.FILES.head(outKey(id, `${TID}.zip`))).toBeNull(); // incoming/ cleaned
+    expect(mails.at(-1)).toContain("опубліковано");
+
+    const catalog = await SELF.fetch(`${BASE}/v1/catalog`);
+    expect(await catalog.text()).toContain(row!.slug);
+
+    tg.length = 0;
+    await tap(`pub:${id}`); // a second tap changes nothing
+    expect(tg.at(-1)).toMatchObject({ method: "answerCallbackQuery" });
+  });
+
+  it("asks for a reason, then rejects", async () => {
+    const id = await reviewed();
+    await tap(`rej:${id}`);
+    expect(JSON.stringify(tg.find((c) => c.method === "editMessageReplyMarkup")?.body)).toContain(`rej:${id}:piracy`);
+    expect((await status(id))?.status).toBe("review");
+
+    await tap(`rej:${id}:piracy`);
+    const row = await env.DB.prepare("SELECT status, reject_reason FROM submissions WHERE id = ?").bind(id).first<{ status: string; reject_reason: string }>();
+    expect(row?.status).toBe("rejected");
+    expect(row?.reject_reason).toContain("файли гри");
+    expect(await env.FILES.head(incomingKey(id, "patch"))).toBeNull();
+    expect(mails.at(-1)).toContain("відхилено");
+  });
+
+  it("names two games of one region apart in the catalog", () => {
+    expect(variantKeys("g", "1.0", [{ tid: "A", region: "EUR" }, { tid: "B", region: "EUR" }, { tid: "C", region: "USA" }] as never)).toEqual([
+      "g/patch/1.0/eur.zip",
+      "g/patch/1.0/eurb.zip",
+      "g/patch/1.0/usa.zip",
+    ]);
   });
 });

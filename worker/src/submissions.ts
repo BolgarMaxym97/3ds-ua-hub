@@ -14,6 +14,7 @@
 import { checkForm, PART_LIMITS, PARTS, slugify, type Part, type SubmissionForm, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
+import { notifyModerator } from "./telegram";
 import type { Outbound } from "./outbound";
 import { checkImage } from "./validate/content";
 import { checkStructure, type Issue } from "./validate/rules";
@@ -54,6 +55,7 @@ interface Row {
   created_at: string;
   updated_at: string;
   expires_at: string | null;
+  notified_at?: string | null;
 }
 
 export interface Report {
@@ -309,7 +311,7 @@ export type SubmissionView = ReturnType<typeof view>;
 export type SubmissionRow = Row;
 
 // Expired reservations and checks that never answered; then a fresh measure of R2. The hourly Cron.
-export async function sweep(env: Env): Promise<void> {
+export async function sweep(env: Env, out: Outbound): Promise<void> {
   const now = isoIn(0);
   const { results } = await env.DB.prepare(
     "SELECT id, status FROM submissions WHERE status IN ('reserved', 'validating') AND expires_at < ?",
@@ -330,6 +332,12 @@ export async function sweep(env: Env): Promise<void> {
     );
     for (const r of results) await removeIncoming(env.FILES, r.id);
   }
+  // Checked, but the moderator never got the message (Telegram was down, or no bot yet).
+  const { results: unsent } = await env.DB.prepare(
+    "SELECT * FROM submissions WHERE status = 'review' AND notified_at IS NULL ORDER BY updated_at LIMIT 3",
+  ).all<Row>();
+  for (const row of unsent) await notifyModerator(env, out, row, env.SITE_URL);
+
   await recordUsage(env);
 }
 

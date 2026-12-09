@@ -91,14 +91,25 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
    Токен живе до року: коли він спливе, заявки падатимуть з «не вдалося запустити перевірку».
    Локально Action можна прогнати на заявці з `wrangler dev` (`VERDICT_HMAC` з `.dev.vars`):
    `HUB_URL=http://127.0.0.1:8787 SUBMISSION_ID=<id> VERDICT_HMAC=… npm run validate-submission`.
-5. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
+5. **Модерація в Telegram.** Бот від @BotFather (натисни в ньому Start), свій ID — від @userinfobot:
+   ```bash
+   npx wrangler secret put TG_BOT_TOKEN
+   npx wrangler secret put ADMIN_TG_ID
+   W=$(openssl rand -hex 32); printf %s "$W" | npx wrangler secret put TG_WEBHOOK_SECRET
+   # після deploy:
+   read -s T; curl -s "https://api.telegram.org/bot$T/setWebhook" -d url=https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/tg/webhook \
+     -d secret_token="$W" -d 'allowed_updates=["callback_query"]'; unset T W
+   ```
+   Бот пише лише `ADMIN_TG_ID` і слухає лише його кнопки. Якщо Telegram був недоступний, Cron
+   надішле повідомлення ще раз протягом години.
+6. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
    перевірки. Правило lifecycle — запасний варіант, якщо Cron колись не спрацює:
    ```bash
    npx wrangler r2 bucket lifecycle add 3ds-ua-hub-files incoming-cleanup --prefix incoming/ --expire-days 14
    ```
-6. Міграція й деплой:
+7. Міграція й деплой:
    ```bash
-   npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0009_submissions.sql ✅
+   npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0009_submissions.sql ✅, 0010_submission_notified.sql ✅
    npx wrangler deploy
    curl -s https://3ds-ua-hub.<акаунт>.workers.dev/v1/upload/status   # очікуй {"open":true,...}
    ```
