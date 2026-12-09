@@ -123,17 +123,23 @@ async function signed(method: string, path: string, body?: Uint8Array | string, 
 }
 
 // A submission as finalize leaves it: files in R2, waiting for the Action.
-async function validating(): Promise<string> {
+let lastToken = "";
+
+async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
   const files = { patch: PATCH, icon: ICON, banner: BANNER };
   const form = {
+    ...extra,
     turnstile: "t",
     agree: true,
     email: "author@example.com",
-    meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version: "1.0.0", authors: "Хтось", description: "Перекладено всю гру повністю." },
+    meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version, authors: "Хтось", description: "Перекладено всю гру повністю." },
     variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
     files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
   };
-  const created = (await (await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) })).json()) as { id: string; token: string };
+  const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
+  const created = (await response.json()) as { id: string; token: string; error?: string };
+  if (response.status !== 201) throw new Error(created.error);
+  lastToken = created.token;
   for (const [part, data] of Object.entries(files)) {
     await call(`/v1/submissions/${created.id}/${part}`, { method: "PUT", body: data, headers: { Authorization: `Bearer ${created.token}`, "Content-Length": String(data.byteLength) } });
   }
@@ -220,8 +226,8 @@ describe("action routes", () => {
 
 // --- moderation: the Action passes it, the bot shows it, a button decides
 
-async function reviewed(): Promise<string> {
-  const id = await validating();
+async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
+  const id = await validating(extra, version);
   const result = await deepCheck(PATCH, ICON, BANNER);
   for (const v of result.variants) await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes);
   await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
@@ -322,5 +328,68 @@ describe("moderation", () => {
       "g/patch/1.0/eurb.zip",
       "g/patch/1.0/usa.zip",
     ]);
+  });
+});
+
+describe("updates by the owner's token", () => {
+  async function published() {
+    const id = await reviewed();
+    await tap(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>();
+    return { slug: row!.slug, token: lastToken };
+  }
+
+  it("refuses an update without the right token, or of the same version", async () => {
+    const { slug } = await published();
+    await expect(validating({ kind: "update", slug, owner_token: `uah_${"A".repeat(32)}` }, "1.1.0")).rejects.toThrow("BAD_OWNER_TOKEN");
+    await expect(validating({ kind: "update", slug: "no-such-game", owner_token: lastToken }, "1.1.0")).rejects.toThrow("NO_TRANSLATION");
+  });
+
+  it("refuses the version already in the catalog", async () => {
+    const { slug, token } = await published();
+    await expect(validating({ kind: "update", slug, owner_token: token }, "1.0.0")).rejects.toThrow("SAME_VERSION");
+  });
+
+  it("refuses translations added by hand: they have no owner", async () => {
+    const { slug, token } = await published();
+    await env.DB.prepare("UPDATE translations SET owner_token_hash = NULL WHERE slug = ?").bind(slug).run();
+    await expect(validating({ kind: "update", slug, owner_token: token }, "1.1.0")).rejects.toThrow("NO_OWNER");
+  });
+
+  it("publishes the new version over the old one and removes the old zip", async () => {
+    const { slug, token } = await published();
+    const before = await env.DB.prepare("SELECT id FROM variants WHERE slug = ?").bind(slug).first<{ id: number }>();
+    await env.DB.prepare("UPDATE variants SET product_code = 'CTR-P-AT3P' WHERE slug = ?").bind(slug).run();
+
+    tg.length = 0;
+    const id = await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0");
+    expect((tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text).toContain("🔄 Оновлення");
+    await tap(`pub:${id}`);
+
+    expect((await status(id))?.status).toBe("published");
+    const t = await env.DB.prepare("SELECT version, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string }>();
+    expect(t?.version).toBe("1.1.0");
+    const variants = (await env.DB.prepare("SELECT id, file_key, product_code FROM variants WHERE slug = ?").bind(slug).all()).results;
+    // The same row, so what was set by hand stays.
+    expect(variants).toEqual([{ id: before!.id, file_key: `${slug}/patch/1.1.0/eur.zip`, product_code: "CTR-P-AT3P" }]);
+    expect(await env.FILES.head(`${slug}/patch/1.1.0/eur.zip`)).not.toBeNull();
+    expect(await env.FILES.head(`${slug}/patch/1.0.0/eur.zip`)).toBeNull();
+    expect(mails.at(-1)).toContain("оновлено");
+  });
+
+  it("finds the owner's token in the cookie when none is typed", async () => {
+    const { slug, token } = await published();
+    const id = await validating({ kind: "update", slug }, "1.2.0").catch((e: Error) => e.message);
+    expect(id).toBe("BAD_OWNER_TOKEN"); // no cookie in this request
+    const cookie = `hub_subs=0123456789abcdef.${token}`;
+    const response = await call("/v1/submissions", {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ kind: "update", slug, turnstile: "t", agree: true, email: "a@example.com",
+        meta: { title: "Game", version: "1.2.0", authors: "Хтось", description: "Перекладено всю гру повністю." },
+        variants: [{ tid: TID, region: "EUR" }],
+        files: { patch: { size: 10, sha256: "0".repeat(64) }, icon: { size: 10, sha256: "0".repeat(64) }, banner: { size: 10, sha256: "0".repeat(64) } } }),
+    });
+    expect(response.status).toBe(201);
   });
 });

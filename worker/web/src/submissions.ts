@@ -44,6 +44,9 @@ export function uploadStatus(api: string) {
 }
 
 export interface NewSubmission {
+  kind?: "update";
+  slug?: string;
+  owner_token?: string;
   turnstile: string;
   agree: boolean;
   email: string;

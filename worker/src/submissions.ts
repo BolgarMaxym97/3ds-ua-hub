@@ -124,34 +124,73 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
     return fail(429, "DAILY_LIMIT", `З однієї адреси можна надіслати ${MAX_PER_IP_DAY} заявки на добу. Спробуйте завтра або напишіть мені.`);
   }
 
-  const slug = slugFor(form.meta);
-  const taken = await env.DB.batch([
-    env.DB.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(slug),
-    env.DB.prepare("SELECT 1 FROM submissions WHERE slug = ? AND status IN ('reserved', 'validating', 'review')").bind(slug),
-  ]);
-  if (taken[0].results.length > 0) {
-    return fail(409, "SLUG_TAKEN", "Переклад цієї гри вже є в каталозі. Якщо він ваш, надішліть оновлення з токеном власника; якщо ні — напишіть мені.");
-  }
-  if (taken[1].results.length > 0) return fail(409, "SLUG_PENDING", "Заявка на цю гру вже чекає на перевірку. Напишіть мені, якщо це не ваша.");
+  const target = await submissionTarget(request, env, raw, form);
+  if (target instanceof Response) return target;
+  const { kind, slug, token } = target;
 
   const id = randomHex(8);
-  const token = `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
-  await insert(env.DB, { id, slug, form, tokenHash: await sha256hex(token), ipHash });
+  await insert(env.DB, { id, kind, slug, form, tokenHash: await sha256hex(token), ipHash });
 
   const headers = { "Set-Cookie": cookieWith(request, id, token) };
-  return json({ id, token, slug }, 201, headers);
+  return json({ id, token, slug, kind }, 201, headers);
 }
 
-async function insert(db: D1Database, s: { id: string; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string }): Promise<void> {
+// A new translation gets its key from the title and a fresh token, which becomes the owner's token
+// once published. An update names its translation and proves ownership with that token - typed in,
+// or found in the cookie when the first submission came from this browser - and keeps using it.
+async function submissionTarget(
+  request: Request,
+  env: Env,
+  raw: Record<string, unknown>,
+  form: SubmissionForm,
+): Promise<{ kind: "new" | "update"; slug: string; token: string } | Response> {
+  const pending = (slug: string) =>
+    env.DB.prepare("SELECT 1 FROM submissions WHERE slug = ? AND status IN ('reserved', 'validating', 'review')").bind(slug).first();
+
+  if (raw.kind !== "update") {
+    const slug = slugFor(form.meta);
+    if (await env.DB.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(slug).first()) {
+      return fail(409, "SLUG_TAKEN", "Переклад цієї гри вже є в каталозі. Якщо він ваш, виберіть «Оновлення мого перекладу»; якщо ні — напишіть мені.");
+    }
+    if (await pending(slug)) return fail(409, "SLUG_PENDING", "Заявка на цю гру вже чекає на перевірку. Напишіть мені, якщо це не ваша.");
+    return { kind: "new", slug, token: `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}` };
+  }
+
+  const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
+  const existing = /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)
+    ? await env.DB.prepare("SELECT version, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string; owner_token_hash: string | null }>()
+    : null;
+  if (!existing) return fail(404, "NO_TRANSLATION", "Такого перекладу в каталозі немає. Перевірте назву з адреси сторінки перекладу.");
+  if (!existing.owner_token_hash) {
+    return fail(403, "NO_OWNER", "Цей переклад додано вручну, тож оновити його через сайт не вийде. Напишіть мені — додам токен або оновлю сам.");
+  }
+  const typed = typeof raw.owner_token === "string" ? raw.owner_token.trim() : "";
+  const candidates = [typed, ...readCookie(request).map((e) => e.token)].filter((t) => TOKEN.test(t));
+  let token: string | null = null;
+  for (const candidate of candidates) {
+    if ((await sha256hex(candidate)) === existing.owner_token_hash) {
+      token = candidate;
+      break;
+    }
+  }
+  if (!token) {
+    return fail(403, "BAD_OWNER_TOKEN", typed ? "Токен власника не підходить до цього перекладу." : "Вкажіть токен власника: його показали після першої заявки.");
+  }
+  if (form.meta.version === existing.version) return fail(409, "SAME_VERSION", `Версія ${existing.version} уже в каталозі. Вкажіть нову версію.`);
+  if (await pending(slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
+  return { kind: "update", slug, token };
+}
+
+async function insert(db: D1Database, s: { id: string; kind: "new" | "update"; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string }): Promise<void> {
   const { form } = s;
   await db
     .prepare(
       `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256,
                                 banner_size, banner_sha256, token_hash, email, ip_hash, expires_at)
-       VALUES (?, 'new', ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
-      s.id, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
+      s.id, s.kind, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
       form.files.patch.size, form.files.patch.sha256, form.files.icon.size, form.files.icon.sha256,
       form.files.banner.size, form.files.banner.sha256, s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
     )

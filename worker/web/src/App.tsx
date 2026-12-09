@@ -41,7 +41,8 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   const translation = /^\/3ds\/t\/([a-z0-9-]+)\/?$/.exec(path);
   if (translation) return <Translation api={API} slug={translation[1]} />;
 
-  if (path === "/3ds/upload") return <Upload api={API} onContact={onContact} />;
+  // keyed by the query: "Додати переклад" from an update form starts a new one.
+  if (path === "/3ds/upload") return <Upload key={location.search} api={API} onContact={onContact} />;
   if (path === "/3ds/my") return <MySubmissions api={API} onContact={onContact} />;
   const submission = /^\/3ds\/submission\/([0-9a-f]{16})\/?$/.exec(path);
   if (submission) return <SubmissionPage api={API} id={submission[1]} onContact={onContact} />;

@@ -124,6 +124,11 @@ function SubmissionCard({ item }: { item: SubmissionView }) {
             Відкрити в каталозі
           </Link>
         )}
+        {item.status === "published" && (
+          <Link href={`/3ds/upload?update=${item.slug}`} className="button button--ghost">
+            Надіслати оновлення
+          </Link>
+        )}
         {(item.status === "rejected" || item.status === "failed" || item.status === "expired") && (
           <Link href="/3ds/upload" className="button button--ghost">
             Виправити й надіслати знову

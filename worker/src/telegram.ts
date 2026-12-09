@@ -85,7 +85,7 @@ async function summary(env: Env, row: SubmissionRow, meta: SubmissionMeta, varia
 async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, variants: SubmissionVariant[], report: Report, origin: string, texts: boolean): Promise<string> {
   const s = report.stats;
   const lines = [
-    `🆕 <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
+    `${row.kind === "update" ? "🔄 Оновлення" : "🆕"} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
     `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
     `Каталог: <code>${row.slug}</code>`,
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,

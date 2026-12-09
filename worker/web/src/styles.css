@@ -176,7 +176,7 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .form { flex: 999 1 400px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .form__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
-.field input, .field textarea, .regions select { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 12px; min-height: 42px; font: inherit; font-size: 14px; }
+.field input, .field textarea, .field select, .regions select { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 12px; min-height: 42px; font: inherit; font-size: 14px; }
 .field textarea { padding: 10px 12px; resize: vertical; }
 .field input:focus, .field textarea:focus { border-color: var(--blue); outline: none; }
 .field--error input, .field--error textarea { border-color: var(--red); }
@@ -210,3 +210,6 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .regions__version input { width: 90px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 42px; font-size: 14px; }
 .regions__version--bad input { border-color: var(--red); }
 .regions p { margin: 0; }
+.mode-switch { width: fit-content; margin-bottom: 18px; }
+.update-target { flex: none; margin-bottom: 18px; }
+.update-target p { margin: 0; }

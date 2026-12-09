@@ -4,6 +4,7 @@ import type { Issue } from "../../../src/validate/rules";
 import { checkPatch, checkPicture, mb, type PatchCheck } from "../checkFiles";
 import type { ContactReason } from "../components/ContactModal";
 import { Link } from "../router";
+import { fetchCatalog, type CatalogItem } from "../api";
 import { ApiError, createSubmission, finalizeSubmission, uploadPart, uploadStatus, type NewSubmission } from "../submissions";
 import { Turnstile } from "../components/Turnstile";
 
@@ -30,6 +31,34 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<FieldError[]>([]);
+  // An update of a translation already in the catalog: which one, and the owner's token.
+  const [mode, setMode] = useState<"new" | "update">(() => (new URLSearchParams(location.search).has("update") ? "update" : "new"));
+  const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
+  const [target, setTarget] = useState(() => new URLSearchParams(location.search).get("update") ?? "");
+  const [ownerToken, setOwnerToken] = useState("");
+  const current = catalog?.find((t) => t.slug === target) ?? null;
+
+  useEffect(() => {
+    if (mode !== "update" || catalog) return;
+    fetchCatalog(api)
+      .then(setCatalog)
+      .catch((e: unknown) => onContact(failure(e)));
+  }, [api, mode, catalog, onContact]);
+
+  // What the catalog says now is the starting point of the update's form.
+  useEffect(() => {
+    if (!current) return;
+    setMeta({
+      title: current.title,
+      version: current.version,
+      authors: current.authors ?? "",
+      authors_url: current.authors_url ?? "",
+      description: current.description ?? "",
+      changelog: "",
+      text_pct: current.text === null ? "" : String(current.text),
+      textures_pct: current.textures === null ? "" : String(current.textures),
+    });
+  }, [current]);
 
   useEffect(() => {
     uploadStatus(api)
@@ -80,6 +109,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const toSend = () => {
     if (!patch?.check || !icon?.check || !banner?.check) return null;
     return {
+      ...(mode === "update" ? { kind: "update" as const, slug: target, owner_token: ownerToken.trim() } : {}),
       meta: cleanMeta(),
       email,
       variants: variants(),
@@ -93,13 +123,14 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
 
   const toStep4 = () => {
     const found = checkForm({ ...toSend(), agree: true }).errors;
+    if (current && meta.version.trim() === current.version) found.push({ field: "version", message: `Версія ${current.version} уже в каталозі. Вкажіть нову.` });
     setErrors(found);
     if (found.length === 0) setStep(4);
   };
 
   return (
     <main className="page page--narrow">
-      <h1>Додати переклад</h1>
+      <h1>{mode === "update" ? "Оновити переклад" : "Додати переклад"}</h1>
       <p className="lead">
         Тільки Luma-патчі (LayeredFS), без CIA. Після автоматичної перевірки заявку переглядає модератор, зазвичай протягом доби.
       </p>
@@ -117,6 +148,35 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
 
       {step === 1 && (
         <section className="box">
+          <div className="segmented mode-switch" aria-label="Що надсилаєте">
+            <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>
+              Новий переклад
+            </button>
+            <button type="button" aria-pressed={mode === "update"} onClick={() => setMode("update")}>
+              Оновлення мого перекладу
+            </button>
+          </div>
+          {mode === "update" && (
+            <div className="form update-target">
+              <Field label="Переклад *">
+                <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={!catalog}>
+                  <option value="">{catalog ? "— виберіть —" : "Завантажуємо каталог…"}</option>
+                  {catalog?.map((t) => (
+                    <option key={t.slug} value={t.slug}>
+                      {t.title} · v{t.version}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Токен власника" hint="Його показали після першої заявки (uah_…). Якщо першу заявку надсилали з цього браузера, можна лишити порожнім.">
+                <input className="mono" value={ownerToken} maxLength={64} placeholder="uah_…" autoComplete="off" onChange={(e) => setOwnerToken(e.target.value)} />
+              </Field>
+              <p className="small muted">
+                Оновлення замінить архів, іконку, банер і опис. Ігри, яких немає в новому архіві, зникнуть з каталогу. Переклади, додані до сайту вручну,
+                так не оновити — напишіть мені.
+              </p>
+            </div>
+          )}
           <h2>Що можна завантажувати</h2>
           <ul className="rules">
             <Rule ok>
@@ -128,7 +188,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             <Rule ok>Обов'язково: іконка PNG 48×48 і банер PNG 400×120</Rule>
           </ul>
           <div className="box__actions box__actions--end">
-            <button type="button" className="button" disabled={!gate?.open} onClick={() => setStep(2)}>
+            <button type="button" className="button" disabled={!gate?.open || (mode === "update" && !current)} onClick={() => setStep(2)}>
               {gate === null ? "Перевіряємо…" : "Далі"}
             </button>
           </div>

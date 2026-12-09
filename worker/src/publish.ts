@@ -33,9 +33,18 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   if (row.status !== "review") return { ok: false, message: `Заявка вже в статусі ${row.status}.` };
   const report = JSON.parse(row.report_json ?? "{}") as Report;
   if (!report.outputs) return { ok: false, message: "Немає результатів перевірки." };
-  if (await env.DB.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(row.slug).first()) {
-    return { ok: false, message: `Переклад ${row.slug} уже є в каталозі. Оновлення — етап «оновлення за токеном».` };
+  const existing = await env.DB.prepare("SELECT owner_token_hash FROM translations WHERE slug = ?")
+    .bind(row.slug)
+    .first<{ owner_token_hash: string | null }>();
+  if (row.kind === "new" && existing) return { ok: false, message: `Переклад ${row.slug} уже є в каталозі.` };
+  // An update was sent with the owner's token; the moderator acts on the translation as it is now.
+  if (row.kind === "update" && existing?.owner_token_hash !== row.token_hash) {
+    return { ok: false, message: `Переклад ${row.slug} зник або змінив власника.` };
   }
+  const old =
+    row.kind === "update"
+      ? (await env.DB.prepare("SELECT id, title_id, file_key FROM variants WHERE slug = ?").bind(row.slug).all<{ id: number; title_id: string; file_key: string }>()).results
+      : [];
 
   const meta = JSON.parse(row.meta_json) as SubmissionMeta;
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
@@ -52,8 +61,36 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     if (!(await copy(env.FILES, c.from, c.to, c.file.sha256, c.type))) return { ok: false, message: `Не вдалося скопіювати ${c.from}.` };
   }
 
+  const translation =
+    row.kind === "update"
+      ? env.DB.prepare(
+          `UPDATE translations SET title = ?, version = ?, released_at = ?, description = ?, changelog = ?, authors = ?,
+                  authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = ?, icon_sha256 = ?, published = 1,
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           WHERE slug = ?`,
+        ).bind(
+          meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog, meta.authors,
+          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, row.slug,
+        )
+      : null;
+  // A game already in the catalog keeps its row, so what was set by hand (product code, QR, a
+  // fallback) stays; games the update no longer has go.
+  const byTid = new Map(old.map((v) => [v.title_id, v]));
+  const variantRows = variants.map((v, i) => {
+    const file = built.get(v.tid)!;
+    const same = byTid.get(v.tid);
+    return same
+      ? env.DB.prepare("UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ? WHERE id = ?").bind(
+          v.region, v.game_version ?? 0, keys[i], file.size, file.sha256, same.id,
+        )
+      : env.DB.prepare(
+          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? 0, keys[i], file.size, file.sha256);
+  });
+  const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
+
   await env.DB.batch([
-    env.DB.prepare(
+    translation ?? env.DB.prepare(
       `INSERT INTO translations (slug, title, kind, version, released_at, description, changelog, authors, authors_url,
                                  text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_token_hash)
        VALUES (?, ?, 'patch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -62,11 +99,8 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
       report.outputs.banner.sha256, report.outputs.icon.sha256, row.token_hash,
     ),
-    ...variants.map((v, i) =>
-      env.DB.prepare(
-        "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).bind(row.slug, v.region, v.tid, v.game_version ?? 0, keys[i], built.get(v.tid)!.size, built.get(v.tid)!.sha256),
-    ),
+    ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),
+    ...variantRows,
     env.DB.prepare(
       `UPDATE submissions SET status = 'published', email = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
        WHERE id = ?`,
@@ -77,9 +111,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     ),
   ]);
   await removeIncoming(env.FILES, row.id);
+  // The previous version's zips, now that the catalog no longer names them.
+  const stale = old.map((v) => v.file_key).filter((key) => !keys.includes(key));
+  if (stale.length > 0) await env.FILES.delete(stale);
 
   if (row.email) {
-    await out.sendEmail(row.email, `«${meta.title}» опубліковано — UA HUB`, publishedLetter(row.id, `${origin}/3ds/t/${row.slug}`));
+    await out.sendEmail(row.email, `«${meta.title}» ${row.kind === "update" ? "оновлено" : "опубліковано"} — UA HUB`, publishedLetter(row.id, `${origin}/3ds/t/${row.slug}`));
   }
   return { ok: true, slug: row.slug };
 }
