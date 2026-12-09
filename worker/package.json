@@ -4,13 +4,22 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
     "test": "vitest run",
-    "typecheck": "wrangler types && tsc --noEmit",
+    "typecheck": "wrangler types && tsc --noEmit && tsc -p web --noEmit",
     "keygen": "node scripts/keygen.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.4.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "fflate": "0.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
+    "vite": "8.4.2",
     "vitest": "5.0.5",
     "wrangler": "4.152.0"
   }

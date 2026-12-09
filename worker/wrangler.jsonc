@@ -13,6 +13,21 @@
 	"observability": {
 		"enabled": false
 	},
+	// The website (worker/web, a React SPA). `npm run build:web` fills web/dist; wrangler dev and
+	// deploy run it first. Requests for static files are free and do not count against the Worker's
+	// daily requests; only the API below runs the Worker.
+	"build": {
+		"command": "npm run build:web"
+	},
+	"assets": {
+		"directory": "./web/dist",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/v1/*", "/dl/*"]
+	},
+	"vars": {
+		// How long one built catalog is served from memory (src/index.ts); the tests set 0.
+		"CATALOG_CACHE_SECONDS": "60"
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",
