@@ -81,6 +81,7 @@ describe("website pages for search engines", () => {
     expect(sitemap).toContain(`<loc>${ORIGIN}/3ds</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/install</loc>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/support</loc>`);
     expect(sitemap).not.toContain("hidden");
 
     const robots = await (await SELF.fetch(`${ORIGIN}/robots.txt`)).text();

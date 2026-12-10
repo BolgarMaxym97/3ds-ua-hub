@@ -253,3 +253,37 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .regions__qr input { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 38px; font-size: 13px; width: 100%; box-sizing: border-box; }
 .regions__qr--bad input { border-color: var(--red); }
 .regions__row { flex-wrap: wrap; }
+
+/* screenshots full size (components/Lightbox.tsx) */
+.shots__open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 10px; }
+.shots__open:hover img { border-color: var(--muted); }
+.lightbox { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgba(8, 9, 12, 0.96); color: var(--text); }
+.lightbox::backdrop { background: transparent; }
+.lightbox[open] { display: flex; align-items: center; justify-content: center; }
+.lightbox__figure { margin: 0; width: 100%; height: 100%; padding: 56px 56px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+/* as large as fits, keeping 400:480; 2x the console's pixels at most, beyond that it only blurs */
+.lightbox__img { height: min(calc(100dvh - 140px), calc((100vw - 112px) * 1.2), 960px); width: auto; aspect-ratio: 400 / 480; object-fit: contain; image-rendering: pixelated; border-radius: 8px; background: #000; }
+.lightbox__count { white-space: nowrap; }
+.lightbox__close { position: absolute; top: 8px; right: 8px; }
+.lightbox__nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 40px; line-height: 1; color: var(--text-2); }
+.lightbox__nav--prev { left: 4px; }
+.lightbox__nav--next { right: 4px; }
+.lightbox__nav:hover, .lightbox__close:hover { color: #fff; }
+
+/* footer: copyright, the group, donations */
+.footer__bottom { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+/* phones: the header's links wrap under the logo instead of running off the screen */
+.header__links { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .header__inner { padding: 6px 16px 10px; gap: 0 12px; }
+  .tab { padding: 14px 10px 12px; }
+  .header__links { width: 100%; gap: 4px 2px; margin-left: -8px; }
+  .header__link { padding: 8px; }
+  .header__links .button--small { margin-left: auto; }
+  .page { padding: 28px 16px 48px; }
+  .footer__inner { padding: 20px 16px; }
+  .lightbox__figure { padding: 52px 8px 64px; }
+  .lightbox__img { height: min(calc(100dvh - 160px), calc((100vw - 16px) * 1.2)); }
+  .lightbox__nav { top: auto; bottom: 8px; transform: none; }
+}

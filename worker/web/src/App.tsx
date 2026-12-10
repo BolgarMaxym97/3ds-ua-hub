@@ -5,9 +5,11 @@ import { Catalog } from "./pages/Catalog";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
 import { Translation } from "./pages/Translation";
 import { Install } from "./pages/Install";
+import { Support } from "./pages/Support";
 import { Translators } from "./pages/Translators";
 import { Upload } from "./pages/Upload";
 import { PLATFORMS } from "./platforms";
+import { CONTACTS } from "./contacts";
 import { Link, navigate, usePath } from "./router";
 
 const API = PLATFORMS.find((p) => p.id === "3ds")!.api!;
@@ -18,6 +20,7 @@ const TITLES: Record<string, string> = {
   "/3ds/translators": "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
   "/3ds/upload": "Додати свій український переклад гри для Nintendo 3DS",
   "/3ds/my": "Мої заявки — 3DS UA Hub",
+  "/3ds/support": "Підтримати проєкт — 3DS UA Hub",
 };
 
 export function App() {
@@ -44,6 +47,13 @@ export function App() {
         <div className="footer__inner">
           <p className="small muted">Щось не працює або є питання? Напишіть мені:</p>
           <ContactLinks />
+          <div className="footer__bottom small muted">
+            <span>© {new Date().getFullYear()} Max Bolhar</span>
+            <a href={CONTACTS.sideQuest} target="_blank" rel="noreferrer">
+              Telegram-канал Side Quest
+            </a>
+            <Link href="/3ds/support">Підтримати проєкт</Link>
+          </div>
         </div>
       </footer>
       {contact && <ContactModal reason={contact} onClose={closeContact} />}
@@ -61,6 +71,7 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   if (path === "/3ds/upload") return <Upload key={location.search} api={API} onContact={onContact} />;
   if (path === "/3ds/install") return <Install />;
   if (path === "/3ds/translators") return <Translators />;
+  if (path === "/3ds/support") return <Support />;
   if (path === "/3ds/my") return <MySubmissions api={API} onContact={onContact} />;
   const submission = /^\/3ds\/submission\/([0-9a-f]{16})\/?$/.exec(path);
   if (submission) return <SubmissionPage api={API} id={submission[1]} onContact={onContact} />;

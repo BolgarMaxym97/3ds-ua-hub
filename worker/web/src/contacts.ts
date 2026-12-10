@@ -3,6 +3,10 @@ export const CONTACTS = {
   email: "bolgar.maxym@gmail.com",
   telegram: "max_bolhar",
   issues: "https://github.com/BolgarMaxym97/3ds-ua-hub/issues/new",
+  // The translation group's Telegram channel.
+  sideQuest: "https://t.me/side_quest_ua",
+  // monobank jar for donations (/3ds/support).
+  jar: "https://send.monobank.ua/jar/9jJDGho7H8",
   // The Worker redirects it to the CIA of the latest GitHub release (worker/src/download.ts).
   appCia: "/dl/3ds-ua-hub.cia",
 } as const;

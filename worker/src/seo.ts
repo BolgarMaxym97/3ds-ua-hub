@@ -114,6 +114,7 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
     ["/3ds/install", undefined],
     ["/3ds/translators", undefined],
     ["/3ds/upload", undefined],
+    ["/3ds/support", undefined],
     ...list.map((i): [string, string] => [`/3ds/t/${i.slug}`, i.updated.slice(0, 10)]),
   ];
   const body = `<?xml version="1.0" encoding="UTF-8"?>
@@ -158,6 +159,11 @@ function describe(path: string, list: Item[]): Page {
         "Завантажте свій Luma-патч з українським перекладом гри для Nintendo 3DS: автоматична перевірка архіву, після модерації переклад з'явиться в 3DS UA Hub.",
         "Додати переклад",
         "Завантажте zip з Luma-патчем, іконку й банер. Архів перевіряється автоматично, після модерації переклад з'явиться в каталозі.");
+    case "/3ds/support":
+      return simple(path, `Підтримати проєкт — ${SITE}`,
+        "Підтримайте 3DS UA Hub і українські переклади ігор для Nintendo 3DS донатом на банку monobank.",
+        "Підтримати проєкт",
+        "3DS UA Hub безкоштовний. Донат на банку monobank допомагає перекладати нові ігри й тримати сервіс.");
     case "/3ds/my":
       return { ...simple(path, `Мої заявки — ${SITE}`, "Заявки на додавання перекладів, надіслані з цього браузера.", "Мої заявки", ""), index: false };
   }

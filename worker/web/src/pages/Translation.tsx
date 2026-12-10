@@ -1,12 +1,14 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { fileUrl, formatDate, type CatalogItem } from "../api";
 import { Cover, GameIcon } from "../components/GameIcon";
+import { Lightbox } from "../components/Lightbox";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
 import { Progress } from "./Catalog";
 
 export function Translation({ api, slug }: { api: string; slug: string }) {
   const catalog = useCatalog(api);
+  const [shot, setShot] = useState<number | null>(null); // the screenshot shown full size
   const title = catalog.status === "ready" ? catalog.items.find((i) => i.slug === slug)?.title : undefined;
   // the same title the Worker gives this page (worker/src/seo.ts)
   useEffect(() => {
@@ -76,13 +78,23 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
             <section>
               <h2>Скріншоти</h2>
               <div className="shots">
-                {item.screenshots.map((shot) => (
-                  <figure key={shot.key}>
-                    <img src={fileUrl(api, shot)} width={400} height={480} alt={shot.caption ?? ""} loading="lazy" />
-                    {shot.caption && <figcaption className="small muted">{shot.caption}</figcaption>}
+                {item.screenshots.map((s, i) => (
+                  <figure key={s.key}>
+                    <button type="button" className="shots__open" aria-label={`Збільшити скріншот ${i + 1}`} onClick={() => setShot(i)}>
+                      <img src={fileUrl(api, s)} width={400} height={480} alt={s.caption ?? ""} loading="lazy" />
+                    </button>
+                    {s.caption && <figcaption className="small muted">{s.caption}</figcaption>}
                   </figure>
                 ))}
               </div>
+              {shot !== null && (
+                <Lightbox
+                  images={item.screenshots.map((s) => ({ src: fileUrl(api, s), alt: s.caption ?? "", caption: s.caption }))}
+                  index={shot}
+                  onIndex={setShot}
+                  onClose={() => setShot(null)}
+                />
+              )}
             </section>
           )}
         </section>
