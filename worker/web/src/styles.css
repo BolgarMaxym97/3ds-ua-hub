@@ -288,4 +288,5 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
   .lightbox__img { height: min(calc(100dvh - 160px), calc((100vw - 16px) * 1.2)); }
   .lightbox__nav { top: auto; bottom: 8px; transform: none; }
 }
-.cia-link { margin-bottom: 18px; }
+/* .form grows 400px along the flex axis: in a column box that is height */
+.cia-link { flex: none; }
