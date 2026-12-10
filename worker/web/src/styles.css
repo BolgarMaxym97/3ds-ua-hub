@@ -192,6 +192,7 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .copy__value { flex: 1 1 280px; font-family: var(--mono); font-size: 13px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
 .submission__head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .submission__title { flex: 1; min-width: 200px; }
+.submission__link { overflow-wrap: anywhere; margin-top: 2px; }
 .submission__actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .submission__actions:empty { display: none; }
 .badge { font-size: 13px; font-weight: 600; border-radius: 999px; padding: 6px 12px; }
@@ -287,3 +288,4 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
   .lightbox__img { height: min(calc(100dvh - 160px), calc((100vw - 16px) * 1.2)); }
   .lightbox__nav { top: auto; bottom: 8px; transform: none; }
 }
+.cia-link { margin-bottom: 18px; }

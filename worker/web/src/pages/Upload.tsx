@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { linkProblem } from "../../../src/link";
 import {
   captionProblem, checkForm, MAX_CAPTION, MAX_QR_URL, MAX_SHOTS, parseGameVersion, PART_LIMITS, qrUrlProblem, REGIONS,
-  type FieldError, type Part, type Region, type SubmissionMeta, type UploadPart,
+  type FieldError, type Part, type Region, type SubmissionFormat, type SubmissionMeta, type UploadPart,
 } from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
 import { checkPatch, checkPicture, checkWebPicture, mb, type PatchCheck } from "../checkFiles";
@@ -50,6 +51,13 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [target, setTarget] = useState(() => new URLSearchParams(location.search).get("update") ?? "");
   const [ownerToken, setOwnerToken] = useState("");
   const current = catalog?.find((t) => t.slug === target) ?? null;
+  // A Luma patch (zip uploaded here) or a CIA by link (homebrew on its author's server). An update
+  // stays what the translation is.
+  const [chosenFormat, setFormat] = useState<SubmissionFormat>("patch");
+  const format: SubmissionFormat = mode === "update" && current ? current.kind : chosenFormat;
+  const cia = format === "cia";
+  const [ciaUrl, setCiaUrl] = useState("");
+  const ciaProblem = ciaUrl.trim() === "" ? null : linkProblem(ciaUrl.trim());
 
   useEffect(() => {
     if (mode !== "update" || catalog) return;
@@ -133,8 +141,9 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     ...(web?.check?.issues ?? []),
     ...shotIssues,
   ];
+  const archiveReady = cia ? ciaUrl.trim() !== "" && !ciaProblem : !!patch?.check && patch.check.tids.length > 0;
   const filesReady =
-    !!patch?.check && !!icon?.check && !!banner?.check && (!web || !!web.check) && shots.every((s) => s.check) && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
+    archiveReady && !!icon?.check && !!banner?.check && (!web || !!web.check) && shots.every((s) => s.check) && !issues.some((i) => i.level === "error");
   // code.ips is made for one build of the game's code: then the version must be said, 0 included.
   const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
   const versionOk = (tid: string) => {
@@ -142,7 +151,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     return v !== false && !(needsVersion && v === null);
   };
   const qrProblem = (tid: string) => qrUrlProblem((qrUrls[tid] ?? "").trim());
-  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid) && !qrProblem(tid));
+  const regionsReady = filesReady && (cia || patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid) && !qrProblem(tid)));
 
   const change = (field: keyof MetaFields, value: string) => {
     setMeta((old) => ({ ...old, [field]: value }));
@@ -158,20 +167,22 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   });
 
   const variants = () =>
-    (patch?.check?.tids ?? []).map((tid) => {
+    (cia ? [] : (patch?.check?.tids ?? [])).map((tid) => {
       const version = parseGameVersion(versions[tid]);
       return { tid, region: regions[tid] as Region, game_version: version === false ? null : version, qr_url: (qrUrls[tid] ?? "").trim() || null };
     });
 
   const toSend = () => {
-    if (!patch?.check || !icon?.check || !banner?.check) return null;
+    if ((!cia && !patch?.check) || !icon?.check || !banner?.check) return null;
     return {
       ...(mode === "update" ? { kind: "update" as const, slug: target, owner_token: ownerToken.trim() } : {}),
       meta: cleanMeta(),
       email,
+      format,
+      cia_url: cia ? ciaUrl.trim() : null,
       variants: variants(),
       files: {
-        patch: { size: patch.file.size, sha256: patch.check.sha256 },
+        ...(cia || !patch?.check ? {} : { patch: { size: patch.file.size, sha256: patch.check.sha256 } }),
         icon: { size: icon.file.size, sha256: icon.check.sha256 },
         banner: { size: banner.file.size, sha256: banner.check.sha256 },
       },
@@ -191,7 +202,8 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     <main className="page page--narrow">
       <h1>{mode === "update" ? "Оновити переклад" : "Додати переклад"}</h1>
       <p className="lead">
-        Тільки Luma-патчі (LayeredFS), без CIA. Після автоматичної перевірки заявку переглядає модератор, зазвичай протягом доби.
+        Luma-патчі (LayeredFS) з перекладом гри або власні українські homebrew-ігри у CIA за посиланням. Після автоматичної перевірки заявку
+        переглядає модератор, зазвичай протягом доби.
       </p>
 
       <ol className="steps" aria-label="Кроки">
@@ -243,8 +255,17 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             </Rule>
             <Rule ok>Дозволено: romfs/, code.ips, locale.txt і додаткові теки для code.ips (наприклад ua/)</Rule>
             <Rule ok>exheader.bin можна, але модератор перевірить його окремо</Rule>
-            <Rule>Заборонено: CIA та інші файли ігор і програм, code.bin, exefs/, системні тайтли</Rule>
+            <Rule>Заборонено в архіві: CIA та інші файли ігор і програм, code.bin, exefs/, системні тайтли</Rule>
             <Rule ok>Обов'язково: іконка PNG 48×48 і банер PNG 400×120</Rule>
+          </ul>
+          <h2>CIA за посиланням</h2>
+          <ul className="rules">
+            <Rule ok>
+              Власна homebrew-гра чи програма українською: замість архіву — <b>пряме посилання</b> на CIA (до 4 ГБ) на вашому сервері, напр. GitHub
+              Releases. Файл лишається у вас, застосунок отримує його через Hub
+            </Rule>
+            <Rule ok>Посилання має одразу віддавати файл. Не змінюйте файл за ним після публікації: для нової версії надішліть оновлення</Rule>
+            <Rule>Заборонено: комерційні ігри, чужі програми без дозволу автора</Rule>
           </ul>
           <p className="small muted">
             Перекладаєте з ШІ? Є <Link href="/3ds/translators">скіли для агента</Link>: від дампу гри до готового патча.
@@ -260,10 +281,45 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
       {step === 2 && (
         <section className="box">
           <h2>Файли</h2>
+          <div className="segmented mode-switch" aria-label="Що надсилаєте">
+            <button type="button" aria-pressed={!cia} disabled={mode === "update"} onClick={() => setFormat("patch")}>
+              Luma-патч
+            </button>
+            <button type="button" aria-pressed={cia} disabled={mode === "update"} onClick={() => setFormat("cia")}>
+              CIA за посиланням
+            </button>
+          </div>
+          {cia && (
+            <div className="form cia-link">
+              <Field
+                label="Пряме посилання на CIA *"
+                hint="Посилання, що одразу завантажує .cia: GitHub Releases, свій сервер. Сторінки Google Drive, Mega, Dropbox не підійдуть. Сервер перевіримо під час відправки."
+                error={ciaProblem ?? errorOf(errors, "cia_url")}
+              >
+                <input
+                  className="mono"
+                  type="url"
+                  value={ciaUrl}
+                  placeholder="https://github.com/…/releases/download/v1.0/game.cia"
+                  maxLength={1000}
+                  onChange={(e) => {
+                    setCiaUrl(e.target.value);
+                    setErrors((old) => old.filter((x) => x.field !== "cia_url"));
+                  }}
+                />
+              </Field>
+              <p className="small muted">
+                Title ID і контрольну суму прочитає автоматична перевірка. Програма стане на консоль будь-якого регіону. Якщо файл за посиланням
+                зміниться або посилання зламається, програму на час буде прибрано з каталогу.
+              </p>
+            </div>
+          )}
           <div className="drops">
-            <Drop label={`Патч ZIP · до ${mb(PART_LIMITS.patch).replace(",0", "")}`} accept=".zip,application/zip" picked={patch?.file} onPick={(f) => pick("patch", f)} wide>
-              {patch && <span className="small muted">{patch.check ? `${mb(patch.file.size)} · ${patch.check.entries} файлів` : "Перевіряємо…"}</span>}
-            </Drop>
+            {!cia && (
+              <Drop label={`Патч ZIP · до ${mb(PART_LIMITS.patch).replace(",0", "")}`} accept=".zip,application/zip" picked={patch?.file} onPick={(f) => pick("patch", f)} wide>
+                {patch && <span className="small muted">{patch.check ? `${mb(patch.file.size)} · ${patch.check.entries} файлів` : "Перевіряємо…"}</span>}
+              </Drop>
+            )}
             <Drop label="Іконка 48×48" accept="image/png" picked={icon?.file} onPick={(f) => pick("icon", f)}>
               {icon?.check && <img src={icon.check.url} width={48} height={48} alt="Іконка" className="game-icon" />}
             </Drop>
@@ -335,7 +391,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             )}
           </fieldset>
 
-          {patch?.check && (
+          {(cia ? issues.length > 0 : !!patch?.check) && (
             <div className="report">
               <div className="report__head">
                 <span>Звіт перевірки</span>
@@ -343,22 +399,22 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                   {issues.some((i) => i.level === "error") ? `${issues.filter((i) => i.level === "error").length} помилки` : "Можна відправляти"}
                 </span>
               </div>
-              {patch.check.tids.length > 0 && (
+              {!cia && patch?.check && patch.check.tids.length > 0 && (
                 <ReportLine level="ok">
                   ZIP коректний: {patch.check.entries} файлів, {mb(patch.check.unpacked)} після розпакування. Вміст: {patch.check.folders.join(", ")}
                 </ReportLine>
               )}
-              {patch.check.ipsRecords > 0 && <ReportLine level="ok">code.ips: валідний IPS, {patch.check.ipsRecords} записів</ReportLine>}
+              {!cia && patch?.check && patch.check.ipsRecords > 0 && <ReportLine level="ok">code.ips: валідний IPS, {patch.check.ipsRecords} записів</ReportLine>}
               {issues.map((issue, i) => (
                 <ReportLine key={i} level={issue.level}>
                   {issue.message}
                 </ReportLine>
               ))}
-              <ReportLine level="info">Глибока перевірка (розпаковка, CRC, картинки) запуститься після відправки</ReportLine>
+              <ReportLine level="info">{cia ? "Перевірка CIA і картинок запуститься після відправки" : "Глибока перевірка (розпаковка, CRC, картинки) запуститься після відправки"}</ReportLine>
             </div>
           )}
 
-          {filesReady && (
+          {filesReady && !cia && (
             <fieldset className="regions">
               <legend>Кожна гра в архіві</legend>
               {patch!.check!.tids.map((tid) => (
@@ -484,6 +540,8 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
               </div>
               <div className="chips">
                 <span className="chip chip--mono">v{meta.version}</span>
+                {cia && <span className="chip">CIA</span>}
+                {cia && <span className="chip">Усі регіони</span>}
                 {[...new Set(variants().map((v) => v.region))].map((r) => (
                   <span key={r} className="chip">
                     {r}
@@ -507,7 +565,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
         <Send
           api={api}
           siteKey={gate.turnstile}
-          files={[["icon", icon!.file], ["banner", banner!.file], ...(web ? [["web", web.file] as [UploadPart, File]] : []), ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ["patch", patch!.file]]}
+          files={[["icon", icon!.file], ["banner", banner!.file], ...(web ? [["web", web.file] as [UploadPart, File]] : []), ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ...(cia ? [] : [["patch", patch!.file] as [UploadPart, File]])]}
           body={toSend()!}
           onBack={() => setStep(3)}
           onContact={onContact}
@@ -556,7 +614,9 @@ function Send({
       await finalizeSubmission(api, created.id, created.token);
       setDone({ id: created.id, token: created.token });
     } catch (e) {
-      if (e instanceof ApiError && e.code === "CHECK_FAILED") setProblems([{ level: "error", code: e.code, message: e.message }]);
+      if (e instanceof ApiError && ["CHECK_FAILED", "BAD_LINK", "LINK_TOO_BIG", "LINK_TOO_SMALL", "KIND_MISMATCH"].includes(e.code)) {
+        setProblems([{ level: "error", code: e.code, message: e.message }]);
+      }
       onContact(failure(e));
       // A Turnstile token works once: a new try needs a new widget.
       turnstileKey.current++;
@@ -593,7 +653,9 @@ function Send({
       <Turnstile key={turnstileKey.current} siteKey={siteKey} onToken={setToken} />
       <label className="check">
         <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-        Я автор перекладу або маю дозвіл його публікувати. В архіві немає файлів гри, тільки змінені ресурси.
+        {body.format === "cia"
+          ? "Я автор цієї програми або маю дозвіл її публікувати. Це не комерційна гра."
+          : "Я автор перекладу або маю дозвіл його публікувати. В архіві немає файлів гри, тільки змінені ресурси."}
       </label>
       {busy && <Progress sent={sent} total={total} />}
       {problems.length > 0 && (

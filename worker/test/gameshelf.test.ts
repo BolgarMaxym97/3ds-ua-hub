@@ -40,6 +40,7 @@ function fake(catalog: () => Response) {
   const messages: string[] = [];
   const asked: string[] = [];
   const out: Outbound = {
+    link: async () => new Response("nope", { status: 404 }),
     verifyTurnstile: async () => false,
     sendEmail: async () => {},
     dispatchValidation: async () => "skipped",

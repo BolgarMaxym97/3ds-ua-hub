@@ -1,11 +1,31 @@
 // GET|HEAD /v1/f/<key> - a file from R2, with Range so a console can resume a broken download.
 // The app checks the sha256 from the signed catalog after the last byte, so this route only has
 // to hand bytes out; it serves the key shapes docs/FILLING.md describes and nothing else.
+// A CIA whose author keeps it on their own server (variants.file_url, migrations/0015) is not in
+// R2: its key streams from that server through link.ts, which the app cannot tell apart.
+
+import { defaultUpstream, proxyLink, type Upstream } from "./link";
 
 const KEY = /^[a-z0-9][a-z0-9-]*\/(?:(?:patch|data)\/[0-9A-Za-z.-]+\/[a-z]+\.zip|cia\/[0-9A-Za-z.-]+\/[a-z]+\.cia|(?:banner|icon)\.png|web\.(?:jpg|png)|shots\/[1-6]\.png)$/;
 
 export function isFileKey(key: string): boolean {
   return KEY.test(key) && !key.includes("..");
+}
+
+// /v1/f/<key> and /v1/partner/f/<key>: a CIA by link from its server, anything else from R2.
+export async function serveCatalogFile(
+  request: Request,
+  env: Pick<Env, "FILES" | "DB">,
+  key: string,
+  upstream: Upstream = defaultUpstream,
+): Promise<Response> {
+  if (isFileKey(key) && key.includes("/cia/")) {
+    const link = await env.DB.prepare("SELECT file_url, file_size FROM variants WHERE file_key = ? AND file_url IS NOT NULL")
+      .bind(key)
+      .first<{ file_url: string; file_size: number }>();
+    if (link) return proxyLink(request, link.file_url, link.file_size, upstream);
+  }
+  return serveFile(request, env.FILES, key);
 }
 
 export async function serveFile(request: Request, bucket: R2Bucket, key: string): Promise<Response> {

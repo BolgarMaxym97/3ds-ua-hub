@@ -2,16 +2,17 @@ import { cachedCatalog } from "./catalog";
 import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
-import { serveFile } from "./files";
+import { serveCatalogFile } from "./files";
 import { checkGameShelf, handleImport } from "./gameshelf";
 import { outbound } from "./outbound";
 import { handlePartner, sweepPartnerUsage } from "./partner";
 import { isPage, robots, servePage, sitemap } from "./seo";
 import { handleSubmissions, sweep } from "./submissions";
 import { handleTelegram } from "./telegram";
+import { checkLinks } from "./links";
 
 // GET      /v1/catalog  - published translations, signed (X-Signature) - catalog.ts
-// GET|HEAD /v1/f/<key>  - a file from R2, with Range - files.ts
+// GET|HEAD /v1/f/<key>  - a file from R2 (or a CIA from its author's server), with Range - files.ts
 // GET|HEAD /v1/fallback/<slug>/<TID> - a patch's game from the server its link names - fallback.ts
 // POST     /v1/event    - one stats report from the app; 204, the app does not read the answer
 // GET      /v1/partner/catalog, GET|HEAD /v1/partner/f/<key> - the same for other websites, by token - partner.ts
@@ -30,7 +31,7 @@ export default {
     if (pathname === "/v1/health") return only(request, ["GET"]) ?? new Response("ok");
     if (pathname === "/v1/catalog") return only(request, ["GET"]) ?? catalog(request, env);
     if (pathname.startsWith("/v1/f/")) {
-      return only(request, ["GET", "HEAD"]) ?? serveFile(request, env.FILES, decodeURIComponent(pathname.slice(6)));
+      return only(request, ["GET", "HEAD"]) ?? serveCatalogFile(request, env, decodeURIComponent(pathname.slice(6)));
     }
     const fallback = fallbackTarget(pathname);
     if (fallback) {
@@ -61,11 +62,13 @@ export default {
   },
 
   // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2,
-  // forgets partners' usage older than 90 days, imports new translations from Game Shelf.
+  // forgets partners' usage older than 90 days, imports new translations from Game Shelf, tries
+  // the CIA links not tried for a day.
   async scheduled(_controller, env): Promise<void> {
     await sweep(env, outbound(env));
     await sweepPartnerUsage(env.DB);
     await checkGameShelf(env, outbound(env));
+    await checkLinks(env, outbound(env));
   },
 } satisfies ExportedHandler<Env>;
 

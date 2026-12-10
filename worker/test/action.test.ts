@@ -97,6 +97,7 @@ describe("deep check", () => {
 const mails: string[] = [];
 const tg: { method: string; body: Record<string, unknown> | FormData }[] = [];
 const out: Outbound = {
+  link: async () => new Response("nope", { status: 404 }),
   verifyTurnstile: async () => true,
   sendEmail: async (_to, subject) => void mails.push(subject),
   dispatchValidation: async () => "ok",

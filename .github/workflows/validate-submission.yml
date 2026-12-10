@@ -1,6 +1,7 @@
 # Full check of a translation uploaded through the website. The Worker starts it
 # (repository_dispatch from worker/src/outbound.ts) once the files are in R2; the job downloads
-# them, unpacks and checks every file, rebuilds the Hub zips and sends the verdict back.
+# them, unpacks and checks every file, rebuilds the Hub zips and sends the verdict back. A CIA sent
+# as a link is streamed from its author's server and only hashed, its Title ID read from the head.
 # See worker/scripts/validate-submission.ts. Nothing from the archive is ever run.
 name: Validate submission
 
@@ -19,7 +20,8 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # a CIA by link can be up to 4 GB from a slow server; the Worker gives up after 30 minutes
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

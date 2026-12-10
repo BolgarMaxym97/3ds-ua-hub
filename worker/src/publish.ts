@@ -1,6 +1,8 @@
 // The moderator's decision on a checked submission (src/telegram.ts calls these).
 // Publishing copies what the GitHub Action built in incoming/<id>/out/ to the keys the catalog
 // uses (docs/FILLING.md) and adds the rows; the catalog signs itself, the app needs no change.
+// A CIA by link copies only the pictures: its variant keeps the link (variants.file_url), and
+// /v1/f/<slug>/cia/<version>/all.cia streams it from there (files.ts).
 
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
@@ -28,7 +30,8 @@ export function shotKey(slug: string, position: number): string {
   return `${slug}/shots/${position}.png`;
 }
 
-export function variantKeys(slug: string, version: string, variants: SubmissionVariant[]): string[] {
+export function variantKeys(slug: string, version: string, variants: SubmissionVariant[], format: "patch" | "cia" = "patch"): string[] {
+  if (format === "cia") return variants.map((v) => `${slug}/cia/${version}/${v.region.toLowerCase()}.cia`);
   const used = new Map<string, number>();
   return variants.map((v) => {
     const n = used.get(v.region) ?? 0;
@@ -57,7 +60,10 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
 
   const meta = JSON.parse(row.meta_json) as SubmissionMeta;
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
-  const keys = variantKeys(row.slug, meta.version, variants);
+  const cia = row.format === "cia";
+  if (cia && !row.cia_url) return { ok: false, message: "У заявці немає посилання на CIA." };
+  const keys = variantKeys(row.slug, meta.version, variants, row.format);
+  const fileUrl = cia ? row.cia_url : null;
   const built = new Map(report.outputs.variants.map((v) => [v.tid, v]));
   // Screenshots, when the submission brought any, replace all the old ones; an update without them
   // keeps what the translation had.
@@ -71,7 +77,7 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       : [];
 
   const copies = [
-    ...variants.map((v, i) => ({ from: outKey(row.id, `${v.tid}.zip`), to: keys[i], file: built.get(v.tid)!, type: "application/zip" })),
+    ...(cia ? [] : variants.map((v, i) => ({ from: outKey(row.id, `${v.tid}.zip`), to: keys[i], file: built.get(v.tid)!, type: "application/zip" }))),
     { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
     { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
     ...shots.map((s, i) => ({ from: outKey(row.id, `shot${i + 1}.png`), to: shotKey(row.slug, i + 1), file: s, type: "image/png" })),
@@ -103,11 +109,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     return same
       ? // an update without a QR link keeps the one the game had
         env.DB.prepare(
-          "UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ?, qr_url = COALESCE(?, qr_url) WHERE id = ?",
-        ).bind(v.region, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, same.id)
+          `UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ?, qr_url = COALESCE(?, qr_url),
+                  file_url = ?, link_broken_at = NULL WHERE id = ?`,
+        ).bind(v.region, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl, same.id)
       : env.DB.prepare(
-          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256, qr_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null);
+          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256, qr_url, file_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl);
   });
   const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
 
@@ -115,9 +122,9 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     translation ?? env.DB.prepare(
       `INSERT INTO translations (slug, title, kind, version, released_at, description, changelog, authors, authors_url,
                                  text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_token_hash)
-       VALUES (?, ?, 'patch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     ).bind(
-      row.slug, meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog,
+      row.slug, meta.title, cia ? "cia" : "patch", meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog,
       meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
       report.outputs.banner.sha256, report.outputs.icon.sha256, row.token_hash,
     ),

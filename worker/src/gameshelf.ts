@@ -201,7 +201,7 @@ async function createImported(env: Env, out: Outbound, row: ItemRow, raw: Record
   const { form, errors } = checkForm(raw, { imported: true });
   if (!form) return refuse(env, out, row, 400, "BAD_FORM", errors.map((e) => e.message).join(" "));
 
-  const declared = form.files.patch.size * 2 + form.files.icon.size + form.files.banner.size + shotsSize(form.shots) + (form.web?.size ?? 0);
+  const declared = (form.files.patch?.size ?? 0) * 2 + form.files.icon.size + form.files.banner.size + shotsSize(form.shots) + (form.web?.size ?? 0);
   const reason = closedReason(env, await readUsage(env), declared);
   // Busy or full: it stays queued, and the Cron tries again in an hour.
   if (reason) return json({ error: "CLOSED", reason, message: CLOSED_MESSAGES[reason] }, 503);

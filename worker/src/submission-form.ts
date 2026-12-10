@@ -1,10 +1,16 @@
 // What the upload form sends, and the rules it must meet. The website runs these before it sends
 // anything, the Worker again on what it receives; both show the same messages.
 
+import { linkProblem } from "./link";
 import { IMAGES, WEB_IMAGE } from "./validate/content";
 
 export const MAX_PATCH_BYTES = 50 * 1024 * 1024;
+// A CIA by link: the app keeps sizes in 32 bits.
+export const MAX_CIA_BYTES = 0xffffffff;
 export const REGIONS = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN"] as const;
+// What a submission brings: a Luma patch (a zip uploaded here) or a CIA by link to its author's server.
+export const FORMATS = ["patch", "cia"] as const;
+export type SubmissionFormat = (typeof FORMATS)[number];
 export type Region = (typeof REGIONS)[number];
 
 export interface SubmissionMeta {
@@ -71,8 +77,11 @@ export interface DeclaredShot extends DeclaredFile {
 export interface SubmissionForm {
   meta: SubmissionMeta;
   email: string | null; // null: imported (src/gameshelf.ts), nobody to write to
-  variants: SubmissionVariant[];
-  files: { patch: DeclaredFile; icon: DeclaredFile; banner: DeclaredFile };
+  format: SubmissionFormat;
+  // a CIA: the link; its size and Title ID the Worker and the GitHub Action find out
+  cia_url: string | null;
+  variants: SubmissionVariant[]; // a CIA: none; the Action reads its Title ID, the region is ALL
+  files: { patch: DeclaredFile | null; icon: DeclaredFile; banner: DeclaredFile }; // patch: null for a CIA
   shots: DeclaredShot[]; // optional; in the order the app shows them
   web: DeclaredFile | null; // the website's picture; optional
 }
@@ -185,9 +194,17 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
   const email = imported ? null : clean(body.email).toLowerCase();
   if (email !== null && (email.length > 254 || !EMAIL.test(email))) add("email", "Вкажіть справжню адресу пошти.");
 
+  const format: SubmissionFormat = !imported && body.format === "cia" ? "cia" : "patch";
+  const cia = format === "cia";
+  const ciaUrl = cia ? (typeof body.cia_url === "string" ? body.cia_url.trim() : "") : null;
+  if (ciaUrl !== null) {
+    const problem = ciaUrl === "" ? "Вкажіть пряме посилання на CIA." : linkProblem(ciaUrl);
+    if (problem) add("cia_url", problem);
+  }
+
   const variants: SubmissionVariant[] = [];
-  const rawVariants = Array.isArray(body.variants) ? body.variants : [];
-  if (rawVariants.length === 0 || rawVariants.length > 8) add("variants", "Потрібно від 1 до 8 ігор (TID) в архіві.");
+  const rawVariants = cia ? [] : Array.isArray(body.variants) ? body.variants : [];
+  if (!cia && (rawVariants.length === 0 || rawVariants.length > 8)) add("variants", "Потрібно від 1 до 8 ігор (TID) в архіві.");
   const seen = new Set<string>();
   for (const v of rawVariants.slice(0, 8)) {
     const item = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
@@ -205,8 +222,9 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
   }
 
   const rawFiles = (typeof body.files === "object" && body.files !== null ? body.files : {}) as Record<string, unknown>;
-  const files = {} as SubmissionForm["files"];
+  const files = { patch: null } as SubmissionForm["files"];
   for (const part of PARTS) {
+    if (part === "patch" && cia) continue;
     const f = (typeof rawFiles[part] === "object" && rawFiles[part] !== null ? rawFiles[part] : {}) as Record<string, unknown>;
     const size = f.size;
     const sha256 = f.sha256;
@@ -249,7 +267,7 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
   }
 
   if (!imported && body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
-  return { form: errors.length === 0 ? { meta, email, variants, files, shots, web } : null, errors };
+  return { form: errors.length === 0 ? { meta, email, format, cia_url: ciaUrl, variants, files, shots, web } : null, errors };
 }
 
 export const PART_LABELS: Record<Part, string> = { patch: "Архів", icon: "Іконка", banner: "Банер" };

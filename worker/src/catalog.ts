@@ -53,6 +53,7 @@ interface VariantRow {
   fallback_size: number | null;
   fallback_sha256: string | null;
   qr_url: string | null;
+  link_broken_at: string | null;
 }
 
 export async function buildCatalog(db: D1Database): Promise<string> {
@@ -64,7 +65,7 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     ),
     db.prepare(
       `SELECT v.slug, v.region, v.title_id, v.product_code, v.game_version, v.file_key, v.file_size, v.file_sha256,
-              v.data_key, v.data_size, v.data_sha256, v.data_dir, v.fallback_size, v.fallback_sha256, v.qr_url
+              v.data_key, v.data_size, v.data_sha256, v.data_dir, v.fallback_size, v.fallback_sha256, v.qr_url, v.link_broken_at
        FROM variants v JOIN translations t ON t.slug = v.slug
        WHERE t.published = 1 ORDER BY v.slug, v.region, v.title_id`,
     ),
@@ -94,7 +95,15 @@ export async function buildCatalog(db: D1Database): Promise<string> {
   }
   const counts = new Map((installs.results as { slug: string; n: number }[]).map((r) => [r.slug, r.n]));
 
-  const items = (translations.results as unknown as TranslationRow[]).map((t) => ({
+  // A CIA whose link the daily check found broken (links.ts) stays out until it works again; a
+  // translation left with no variant at all goes with it.
+  const live = (translations.results as unknown as TranslationRow[]).filter((t) => {
+    const all = bySlug.get(t.slug) ?? [];
+    const ok = all.filter((v) => v.link_broken_at === null);
+    bySlug.set(t.slug, ok);
+    return all.length === 0 || ok.length > 0;
+  });
+  const items = live.map((t) => ({
     slug: t.slug,
     title: t.title,
     kind: t.kind,

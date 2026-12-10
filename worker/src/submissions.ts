@@ -2,6 +2,7 @@
 //
 // GET  /v1/upload/status                    - is the form open: {open, reason, turnstile}
 // POST /v1/submissions                      - Turnstile + the form; reserves space -> {id, token, slug}
+//                                              (a CIA by link: the link is tried first, nothing to upload but the pictures)
 // PUT  /v1/submissions/<id>/<patch|icon|banner> - one file, streamed into R2 incoming/<id>/
 // POST /v1/submissions/<id>/finalize        - quick checks on what arrived -> validating
 // GET  /v1/submissions/<id>                 - status and report
@@ -12,9 +13,11 @@
 // and runs the same rules as the browser; the GitHub Action checks the bytes later.
 
 import {
-  checkForm, isShot, MAX_SHOTS, PART_LIMITS, PARTS, SHOT_PARTS, slugify,
-  type DeclaredFile, type DeclaredShot, type SubmissionForm, type SubmissionMeta, type SubmissionVariant, type UploadPart,
+  checkForm, isShot, MAX_CIA_BYTES, MAX_SHOTS, PART_LIMITS, PARTS, SHOT_PARTS, slugify,
+  type DeclaredFile, type DeclaredShot, type SubmissionForm, type SubmissionFormat, type SubmissionMeta, type SubmissionVariant, type UploadPart,
 } from "./submission-form";
+import { EMPTY_SHA256 } from "./action-auth";
+import { probeLink, type LinkProblem } from "./link";
 import { checkWebImage, IMAGES, WEB_IMAGE } from "./validate/content";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
@@ -41,9 +44,10 @@ export function declaredShots(row: Pick<Row, "shots_json">): DeclaredShot[] {
   return JSON.parse(row.shots_json ?? "[]") as DeclaredShot[];
 }
 
-// The files this submission uploads: the three it must, its screenshots, its website picture.
-export function uploadParts(row: Pick<Row, "shots_json" | "web_size">): UploadPart[] {
-  return [...PARTS, ...SHOT_PARTS.slice(0, declaredShots(row).length), ...(row.web_size ? (["web"] as const) : [])];
+// The files this submission uploads: the three it must (two for a CIA by link), its screenshots,
+// its website picture.
+export function uploadParts(row: Pick<Row, "shots_json" | "web_size" | "format">): UploadPart[] {
+  return [...PARTS.filter((p) => p !== "patch" || row.format !== "cia"), ...SHOT_PARTS.slice(0, declaredShots(row).length), ...(row.web_size ? (["web"] as const) : [])];
 }
 
 // What the form said about one of them: size and sha256. null for a screenshot it did not declare.
@@ -70,6 +74,8 @@ interface Row {
   shots_size: number;
   web_size: number | null;
   web_sha256: string | null;
+  format: SubmissionFormat; // migrations/0015
+  cia_url: string | null;
   report_json: string | null;
   reject_reason: string | null;
   token_hash: string;
@@ -144,8 +150,18 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
     return fail(403, "TURNSTILE", "Перевірка «я не робот» не пройшла. Оновіть сторінку й спробуйте ще раз.");
   }
 
-  // as quota.ts counts it
-  const declared = form.files.patch.size * 2 + form.files.icon.size + form.files.banner.size + shotsSize(form.shots) + (form.web?.size ?? 0);
+  // a CIA by link: its server must hand out the file itself, of a size the app can take
+  let ciaSize = 0;
+  if (form.cia_url !== null) {
+    const probe = await probeLink(form.cia_url, null, out.link);
+    if ("problem" in probe) return json({ error: "BAD_LINK", message: linkMessage(probe.problem), errors: [{ field: "cia_url", message: linkMessage(probe.problem) }] }, 400);
+    if (probe.size > MAX_CIA_BYTES) return fail(400, "LINK_TOO_BIG", "CIA більший за 4 ГБ: застосунок такий не встановить.");
+    if (probe.size < 0x2020) return fail(400, "LINK_TOO_SMALL", "За посиланням надто малий файл для CIA.");
+    ciaSize = probe.size;
+  }
+
+  // as quota.ts counts it (a CIA by link takes no room in R2)
+  const declared = (form.files.patch?.size ?? 0) * 2 + form.files.icon.size + form.files.banner.size + shotsSize(form.shots) + (form.web?.size ?? 0);
   const reason = closedReason(env, await readUsage(env), declared);
   if (reason) return json({ error: "CLOSED", reason, message: CLOSED_MESSAGES[reason] }, 503);
 
@@ -160,7 +176,7 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
   const { kind, slug, token } = target;
 
   const id = randomHex(8);
-  await insert(env.DB, { id, kind, slug, form, tokenHash: await sha256hex(token), ipHash });
+  await insert(env.DB, { id, kind, slug, form, tokenHash: await sha256hex(token), ipHash, ciaSize });
 
   const headers = { "Set-Cookie": cookieWith(request, id, token) };
   return json({ id, token, slug, kind }, 201, headers);
@@ -182,7 +198,7 @@ async function submissionTarget(
 
   const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
   const existing = /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)
-    ? await env.DB.prepare("SELECT version, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string; owner_token_hash: string | null }>()
+    ? await env.DB.prepare("SELECT version, kind, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string; kind: "patch" | "cia"; owner_token_hash: string | null }>()
     : null;
   if (!existing) return fail(404, "NO_TRANSLATION", "Такого перекладу в каталозі немає. Перевірте назву з адреси сторінки перекладу.");
   if (!existing.owner_token_hash) {
@@ -199,6 +215,9 @@ async function submissionTarget(
   }
   if (!token) {
     return fail(403, "BAD_OWNER_TOKEN", typed ? "Токен власника не підходить до цього перекладу." : "Вкажіть токен власника: його показали після першої заявки.");
+  }
+  if (existing.kind !== form.format) {
+    return fail(409, "KIND_MISMATCH", existing.kind === "cia" ? "Це CIA: оновлення теж має бути посиланням на CIA." : "Це Luma-патч: оновлення теж має бути патчем.");
   }
   if (form.meta.version === existing.version) return fail(409, "SAME_VERSION", `Версія ${existing.version} уже в каталозі. Вкажіть нову версію.`);
   if (await pending(env.DB, slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
@@ -224,21 +243,23 @@ export function newOwnerToken(): string {
 
 export async function insert(
   db: D1Database,
-  s: { id: string; kind: "new" | "update"; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string; gsId?: number },
+  s: { id: string; kind: "new" | "update"; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string; gsId?: number; ciaSize?: number },
 ): Promise<void> {
   const { form } = s;
+  // a CIA by link: its size as the server gave it; its sha256 comes with the Action's verdict
+  const patch = form.files.patch ?? { size: s.ciaSize ?? 0, sha256: EMPTY_SHA256 };
   await db
     .prepare(
       `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256,
                                 banner_size, banner_sha256, shots_json, shots_size, web_size, web_sha256, token_hash, email, ip_hash, expires_at,
-                                source, gs_id)
-       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                source, gs_id, format, cia_url)
+       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       s.id, s.kind, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
-      form.files.patch.size, form.files.patch.sha256, form.files.icon.size, form.files.icon.sha256,
+      patch.size, patch.sha256, form.files.icon.size, form.files.icon.sha256,
       form.files.banner.size, form.files.banner.sha256, JSON.stringify(form.shots), shotsSize(form.shots), form.web?.size ?? null, form.web?.sha256 ?? null, s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
-      s.gsId === undefined ? null : "gameshelf", s.gsId ?? null,
+      s.gsId === undefined ? null : "gameshelf", s.gsId ?? null, form.format, form.cia_url,
     )
     .run();
 }
@@ -253,8 +274,8 @@ async function upload(request: Request, env: Env, id: string, part: UploadPart):
   const { row } = auth;
   if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Час на завантаження файлів минув. Почніть заявку заново.");
 
-  const declared = declaredFile(row, part);
-  if (!declared) return fail(400, "NOT_DECLARED", "Цього скріншота немає в заявці.");
+  const declared = uploadParts(row).includes(part) ? declaredFile(row, part) : null;
+  if (!declared) return fail(400, "NOT_DECLARED", "Цього файлу немає в заявці.");
   if (Number(request.headers.get("Content-Length")) !== declared.size || request.body === null) {
     return fail(400, "SIZE_MISMATCH", `${part}: розмір не той, що в заявці.`);
   }
@@ -289,7 +310,7 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
     ).bind(JSON.stringify(report), id).run();
     ctx.waitUntil(removeIncoming(env.FILES, id));
     ctx.waitUntil(notifyFailure(env, out, failureOf(row, report.issues.find((i) => i.level === "error")!.message)));
-    return json({ error: "CHECK_FAILED", message: "Архів не пройшов перевірку.", issues: report.issues }, 422);
+    return json({ error: "CHECK_FAILED", message: row.format === "cia" ? "Файли не пройшли перевірку." : "Архів не пройшов перевірку.", issues: report.issues }, 422);
   }
 
   await env.DB.prepare(
@@ -316,8 +337,15 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
 }
 
 // The zip's directory and the two pictures: the same rules the browser ran, on what really arrived.
-export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json" | "shots_json" | "web_size">): Promise<Report> {
+// A CIA by link: only the pictures; the GitHub Action reads the CIA.
+export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json" | "shots_json" | "web_size" | "format">): Promise<Report> {
   const report: Report = { issues: [], entries: 0, unpacked: 0, titles: [] };
+  if (row.format !== "cia") await checkArchive(bucket, id, row, report);
+  await checkPictures(bucket, id, row, report);
+  return report;
+}
+
+async function checkArchive(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json">, report: Report): Promise<void> {
   try {
     const key = incomingKey(id, "patch");
     const tail = await readRange(bucket, key, { suffix: Math.min(TAIL_SIZE, row.patch_size) });
@@ -339,6 +367,9 @@ export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "p
     if (!(e instanceof ZipError)) throw e;
     report.issues.push({ level: "error", code: e.code, message: e.message });
   }
+}
+
+async function checkPictures(bucket: R2Bucket, id: string, row: Pick<Row, "shots_json" | "web_size">, report: Report): Promise<void> {
   for (const kind of ["icon", "banner"] as const) {
     const object = await bucket.get(incomingKey(id, kind));
     if (object) report.issues.push(...checkImage(kind, new Uint8Array(await object.arrayBuffer())));
@@ -354,7 +385,6 @@ export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "p
     const object = await bucket.get(incomingKey(id, "web"), { range: { offset: 0, length: 128 * 1024 } });
     if (object) report.issues.push(...checkWebImage(new Uint8Array(await object.arrayBuffer()), row.web_size));
   }
-  return report;
 }
 
 async function readRange(bucket: R2Bucket, key: string, range: R2Range): Promise<Uint8Array> {
@@ -398,6 +428,8 @@ function view(row: Row) {
   return {
     id: row.id,
     kind: row.kind,
+    format: row.format,
+    cia_url: row.cia_url,
     slug: row.slug,
     status: row.status,
     title: meta.title,
@@ -493,6 +525,14 @@ function cookieHeader(request: Request, entries: { id: string; token: string }[]
 }
 
 // --- small helpers
+
+// What a broken CIA link means, for the author.
+export function linkMessage(problem: LinkProblem): string {
+  if (problem === "unreachable") return "Сервер за посиланням не відповів. Перевірте посилання.";
+  if (problem === "html") return "За посиланням сторінка, а не файл. Потрібне пряме посилання, що одразу завантажує CIA (напр. з GitHub Releases).";
+  if (problem === "no-size") return "Сервер не каже розміру файлу. Покладіть CIA туди, де посилання віддає файл напряму (напр. GitHub Releases).";
+  return `Сервер відповів ${problem.replace("status-", "кодом ")} замість файлу. Перевірте, що посилання відкривається без входу.`;
+}
 
 export const CLOSED_MESSAGES = {
   disabled: "Прийом перекладів тимчасово вимкнено. Напишіть мені — додам вручну.",

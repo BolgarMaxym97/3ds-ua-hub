@@ -104,8 +104,10 @@ function SubmissionCard({ item }: { item: SubmissionView }) {
             {item.title} <span className="mono small muted">v{item.version}</span>
           </div>
           <div className="small muted">
-            {item.kind === "new" ? "Новий переклад" : "Оновлення"} · {formatDate(item.created)} · <span className="mono">#{item.id}</span>
+            {item.kind === "new" ? "Новий переклад" : "Оновлення"}
+            {item.format === "cia" ? " · CIA" : ""} · {formatDate(item.created)} · <span className="mono">#{item.id}</span>
           </div>
+          {item.cia_url && <div className="small muted mono submission__link">{item.cia_url}</div>}
         </div>
         <span className={`badge badge--${status.tone}`}>{status.label}</span>
       </div>

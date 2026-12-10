@@ -2,6 +2,7 @@
 // with VERDICT_HMAC (src/action-auth.ts) and works only while the submission is `validating`.
 //
 // GET  /v1/submissions/<id>/action                 - what was declared: sizes, sha256, games
+//                                                    (a CIA by link: format "cia" and {url, size})
 // GET  /v1/submissions/<id>/action/<patch|icon|banner|shotN> - the uploaded file
 // PUT  /v1/submissions/<id>/action/out/<name>      - what the Action made: <TID>.zip, icon.png,
 //                                                    banner.png, shotN.png, filelist.txt
@@ -44,10 +45,13 @@ export async function handleAction(request: Request, env: Env, ctx: ExecutionCon
   if (outName) return request.method === "PUT" ? storeOutput(request, env, id, outName) : notAllowed(["PUT"]);
   if (request.method !== "GET") return notAllowed(["GET"]);
   if (part) return sendUpload(env, id, part as UploadPart);
+  const cia = row.format === "cia";
   return json({
     id,
+    format: row.format,
+    cia: cia ? { url: row.cia_url, size: row.patch_size } : null,
     variants: JSON.parse(row.variants_json) as SubmissionVariant[],
-    files: Object.fromEntries(PARTS.map((p) => [p, { size: row[`${p}_size`], sha256: row[`${p}_sha256`] }])),
+    files: Object.fromEntries(PARTS.filter((p) => !cia || p !== "patch").map((p) => [p, { size: row[`${p}_size`], sha256: row[`${p}_sha256`] }])),
     shots: declaredShots(row).map(({ size, sha256 }) => ({ size, sha256 })),
     web: row.web_size ? { size: row.web_size, sha256: row.web_sha256 } : null,
   });
@@ -97,11 +101,16 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
     const missing = await checkOutputs(env, row, verdict);
     if (missing) return fail(409, "OUTPUTS", missing);
     report.outputs = { variants: verdict.variants, icon: verdict.icon!, banner: verdict.banner!, shots: verdict.shots, web: verdict.web };
+    // A CIA by link: now its Title ID and sha256 are known; it goes to every region.
+    const cia = row.format === "cia" ? verdict.variants[0] : null;
+    if (cia) report.issues.push(...(await sameTitle(env, row.slug, cia.tid)));
+    const variantsJson = cia ? JSON.stringify([{ tid: cia.tid, region: "ALL", game_version: null, qr_url: null }]) : row.variants_json;
+    const patchSha = cia ? cia.sha256 : row.patch_sha256;
     await env.DB.prepare(
-      `UPDATE submissions SET status = 'review', report_json = ?, expires_at = NULL,
+      `UPDATE submissions SET status = 'review', report_json = ?, variants_json = ?, patch_sha256 = ?, expires_at = NULL,
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'validating'`,
-    ).bind(JSON.stringify(report), row.id).run();
-    const checked = { ...row, status: "review", report_json: JSON.stringify(report) };
+    ).bind(JSON.stringify(report), variantsJson, patchSha, row.id).run();
+    const checked = { ...row, status: "review", report_json: JSON.stringify(report), variants_json: variantsJson, patch_sha256: patchSha };
     ctx.waitUntil(notifyModerator(env, out, checked, new URL(request.url).origin));
     return json({ status: "review" });
   }
@@ -120,16 +129,31 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
   return json({ status: "failed" });
 }
 
+// A CIA installs over whatever has its Title ID: the moderator should know when that is a game or
+// a program the catalog already has.
+async function sameTitle(env: Env, slug: string, tid: string): Promise<Issue[]> {
+  const { results } = await env.DB.prepare("SELECT DISTINCT slug FROM variants WHERE title_id = ? AND slug != ?").bind(tid, slug).all<{ slug: string }>();
+  return results.length === 0
+    ? []
+    : [{ level: "warning", code: "CIA_TID_TAKEN", message: `Title ID ${tid} уже є в каталозі (${results.map((r) => r.slug).join(", ")}): CIA встановиться поверх тієї гри.` }];
+}
+
 // Every game of the form has its rebuilt zip in R2, and the pictures too, with the sizes and
-// hashes the verdict names: publishing later only copies them.
+// hashes the verdict names: publishing later only copies them. A CIA by link: one variant, the
+// CIA's Title ID, of the size the link had; nothing of it in R2.
 async function checkOutputs(env: Env, row: SubmissionRow, verdict: Verdict): Promise<string | null> {
-  const declared = (JSON.parse(row.variants_json) as SubmissionVariant[]).map((v) => v.tid).sort().join();
-  if (verdict.variants.map((v) => v.tid).sort().join() !== declared) return "games differ from the form";
+  if (row.format === "cia") {
+    if (verdict.variants.length !== 1) return "a CIA is one variant";
+    if (verdict.variants[0].size !== row.patch_size) return "the CIA's size differs from the link's";
+  } else {
+    const declared = (JSON.parse(row.variants_json) as SubmissionVariant[]).map((v) => v.tid).sort().join();
+    if (verdict.variants.map((v) => v.tid).sort().join() !== declared) return "games differ from the form";
+  }
   if (!verdict.icon || !verdict.banner) return "pictures missing";
   if (verdict.shots.length !== declaredShots(row).length) return "screenshots differ from the form";
   if (Boolean(verdict.web) !== Boolean(row.web_size)) return "website picture differs from the form";
   const expected = [
-    ...verdict.variants.map((v) => ({ name: `${v.tid}.zip`, ...v })),
+    ...(row.format === "cia" ? [] : verdict.variants.map((v) => ({ name: `${v.tid}.zip`, ...v }))),
     { name: "icon.png", ...verdict.icon },
     { name: "banner.png", ...verdict.banner },
     ...verdict.shots.map((s, i) => ({ name: `shot${i + 1}.png`, ...s })),

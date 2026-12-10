@@ -1,8 +1,13 @@
 // The services a submission talks to: Turnstile (is it a person?), Brevo (status letters), GitHub
-// (starts the full check, or an import), the Telegram bot (the moderator) and Game Shelf (src/gameshelf.ts).
+// (starts the full check, or an import), the Telegram bot (the moderator), Game Shelf (src/gameshelf.ts)
+// and the servers CIA links point to.
 // src/submissions.ts takes them as arguments, so the tests replace both without the network.
 
+import { defaultUpstream, type Upstream } from "./link";
+
 export interface Outbound {
+  // A GET to an author's server: the CIA a submission links to (src/link.ts).
+  link: Upstream;
   verifyTurnstile(token: string, ip: string | null): Promise<boolean>;
   sendEmail(to: string, subject: string, text: string): Promise<void>;
   // Starts the GitHub Action on a submission; "skipped" without a token (local dev).
@@ -21,6 +26,8 @@ const GITHUB = "https://api.github.com";
 
 export function outbound(env: Env): Outbound {
   return {
+    link: defaultUpstream,
+
     async verifyTurnstile(token, ip) {
       if (!env.TURNSTILE_SECRET || token.length === 0 || token.length > 2048) return false;
       const form = new FormData();

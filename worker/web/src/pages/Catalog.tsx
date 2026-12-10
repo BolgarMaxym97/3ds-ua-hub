@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { formatDate, regionsOf, type CatalogItem } from "../api";
+import { ANY_REGION, formatDate, regionLabel, regionsOf, type CatalogItem } from "../api";
 import { Cover, GameIcon } from "../components/GameIcon";
 import type { ContactReason } from "../components/ContactModal";
 import { plural } from "../plural";
@@ -14,7 +14,8 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
   const [region, setRegion] = useState(ALL);
 
   const items = catalog.status === "ready" ? catalog.items : [];
-  const regions = useMemo(() => [...new Set(items.flatMap(regionsOf))], [items]);
+  // a CIA for every region shows under each of them, not as a button of its own
+  const regions = useMemo(() => [...new Set(items.flatMap(regionsOf))].filter((r) => r !== ANY_REGION), [items]);
   const shown = useMemo(() => filter(items, query, region), [items, query, region]);
 
   return (
@@ -100,9 +101,10 @@ function Card({ api, item }: { api: string; item: CatalogItem }) {
       </div>
       <div className="chips">
         <span className="chip chip--mono">v{item.version}</span>
+        {item.kind === "cia" && <span className="chip">CIA</span>}
         {regionsOf(item).map((r) => (
           <span key={r} className="chip">
-            {r}
+            {regionLabel(r)}
           </span>
         ))}
       </div>
@@ -133,7 +135,7 @@ function filter(items: CatalogItem[], query: string, region: string): CatalogIte
   const q = query.trim().toLowerCase();
   return items.filter(
     (item) =>
-      (region === ALL || regionsOf(item).includes(region)) &&
+      (region === ALL || regionsOf(item).includes(region) || regionsOf(item).includes(ANY_REGION)) &&
       (q === "" || `${item.title} ${item.authors ?? ""}`.toLowerCase().includes(q)),
   );
 }

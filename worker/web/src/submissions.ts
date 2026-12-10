@@ -2,11 +2,13 @@
 // HttpOnly cookie the Worker sets; this code only sees the token of the one just made.
 
 import type { Issue } from "../../src/validate/rules";
-import type { Part, SubmissionMeta, SubmissionVariant, UploadPart } from "../../src/submission-form";
+import type { Part, SubmissionFormat, SubmissionMeta, SubmissionVariant, UploadPart } from "../../src/submission-form";
 
 export interface SubmissionView {
   id: string;
   kind: "new" | "update";
+  format: SubmissionFormat;
+  cia_url: string | null;
   slug: string;
   status: "reserved" | "validating" | "review" | "published" | "rejected" | "failed" | "expired";
   title: string;
@@ -51,8 +53,10 @@ export interface NewSubmission {
   agree: boolean;
   email: string;
   meta: SubmissionMeta;
+  format: SubmissionFormat;
+  cia_url: string | null; // a CIA: the link instead of an uploaded archive
   variants: SubmissionVariant[];
-  files: Record<Part, { size: number; sha256: string }>;
+  files: Partial<Record<Part, { size: number; sha256: string }>>; // a CIA: no patch
   shots: { size: number; sha256: string; caption: string | null }[];
   web: { size: number; sha256: string } | null;
 }

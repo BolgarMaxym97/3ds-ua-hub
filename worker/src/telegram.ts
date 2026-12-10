@@ -119,26 +119,46 @@ async function summary(env: Env, row: SubmissionRow, meta: SubmissionMeta, varia
 
 async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, variants: SubmissionVariant[], report: Report, origin: string, texts: boolean): Promise<string> {
   const s = report.stats;
+  const cia = row.format === "cia";
   const lines = [
-    `${row.kind === "update" ? "🔄 Оновлення" : "🆕"} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
+    `${row.kind === "update" ? "🔄 Оновлення" : "🆕"}${cia ? " 📦 CIA" : ""} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
     `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
     `Каталог: <code>${row.slug}</code>`,
     ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
-    s ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
+    s && !cia ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
     "",
-    "<b>Ігри:</b>",
-    ...(await Promise.all(
+    ...(cia ? ciaLines(row, variants) : ["<b>Ігри:</b>", ...(await Promise.all(
       variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? null)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>` +
         (v.qr_url ? `\n   QR гри: <code>${escape(v.qr_url)}</code>` : "")),
-    )),
+    ))]),
   ];
   if (texts) lines.push("", "<b>Опис:</b>", escape(cut(meta.description, 500)));
   if (texts && meta.changelog) lines.push("", "<b>Що нового:</b>", escape(cut(meta.changelog, 300)));
   const warnings = report.issues.filter((i) => i.level === "warning");
   if (warnings.length > 0) lines.push("", "⚠️ <b>Подивись уважно:</b>", ...warnings.slice(0, 8).map((w) => `• ${escape(cut(w.message, 160))}`));
-  lines.push("", "Zip ставиться в Azahar у <code>sdmc/luma/titles/&lt;TID&gt;/</code>. Посилання діють 7 днів.");
+  lines.push("", cia
+    ? "CIA лишається на сервері автора; консоль отримає його через Hub. Перевір його в Azahar за посиланням вище."
+    : "Zip ставиться в Azahar у <code>sdmc/luma/titles/&lt;TID&gt;/</code>. Посилання діють 7 днів.");
   return lines.filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n");
+}
+
+// A CIA by link: where it lives and what the Action read from it.
+function ciaLines(row: SubmissionRow, variants: SubmissionVariant[]): string[] {
+  const url = row.cia_url ?? "";
+  const host = (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return "?";
+    }
+  })();
+  return [
+    `<b>CIA:</b> ${escape(host)} · ${mb(row.patch_size)}`,
+    `<a href="${escape(url).replace(/"/g, "&quot;")}">${escape(cut(url, 200))}</a>`,
+    ...variants.map((v) => `Title ID <code>${v.tid}</code> · усі регіони`),
+    `sha256 <code>${row.patch_sha256}</code>`,
+  ];
 }
 
 function decisionButtons(id: string) {

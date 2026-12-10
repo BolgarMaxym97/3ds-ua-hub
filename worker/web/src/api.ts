@@ -50,8 +50,13 @@ export function fileUrl(api: string, file: FileRef): string {
   return `${api}/f/${file.key}?v=${file.sha256.slice(0, 12)}`;
 }
 
-// Regions in the order the app lists them.
-const REGION_ORDER = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN"];
+// Regions in the order the app lists them. ALL: a CIA that runs on any console.
+export const ANY_REGION = "ALL";
+const REGION_ORDER = [ANY_REGION, "EUR", "USA", "JPN", "KOR", "CHN", "TWN"];
+
+export function regionLabel(region: string): string {
+  return region === ANY_REGION ? "Усі регіони" : region;
+}
 
 export function regionsOf(item: CatalogItem): string[] {
   const regions = new Set(item.variants.map((v) => v.region));

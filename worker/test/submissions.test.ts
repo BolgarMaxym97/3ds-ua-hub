@@ -31,6 +31,7 @@ function fakeOutbound(turnstile = true) {
   const mails: { to: string; subject: string; text: string }[] = [];
   const notices: string[] = [];
   const out: Outbound = {
+    link: async () => new Response("nope", { status: 404 }),
     verifyTurnstile: async () => turnstile,
     sendEmail: async (to, subject, text) => void mails.push({ to, subject, text }),
     dispatchValidation: async () => "skipped",

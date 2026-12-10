@@ -6,7 +6,7 @@
 // No CORS headers on purpose: the token belongs on the partner's server, not in a browser.
 
 import { cachedCatalog } from "./catalog";
-import { isFileKey, serveFile } from "./files";
+import { isFileKey, serveCatalogFile } from "./files";
 import { fail, notAllowed, sha256hex } from "./submissions";
 
 export const PARTNER_FORMAT = 1;
@@ -39,7 +39,7 @@ export async function handlePartner(request: Request, env: Env): Promise<Respons
     const denied = await count(env, auth, "downloads", auth.daily_downloads);
     if (denied) return denied;
   }
-  return serveFile(request, env.FILES, fileKey!);
+  return serveCatalogFile(request, env, fileKey!);
 }
 
 // ---- token ----

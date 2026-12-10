@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { fileUrl, formatDate, type CatalogItem } from "../api";
+import { fileUrl, formatDate, regionLabel, type CatalogItem } from "../api";
 import { Cover, GameIcon } from "../components/GameIcon";
 import { Lightbox } from "../components/Lightbox";
 import { Link } from "../router";
@@ -114,6 +114,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
           </div>
 
           <dl className="panel facts">
+            <Fact label="Що це" value={item.kind === "cia" ? "Програма (CIA)" : "Luma-патч"} />
             <Fact label="Версія" value={<span className="mono">{item.version}</span>} />
             <Fact label="Оновлено" value={formatDate(item.updated)} />
             {item.installs > 0 && <Fact label="Встановлень" value={item.installs.toLocaleString("uk-UA")} />}
@@ -130,7 +131,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
             <h2>Регіони</h2>
             {item.variants.map((v) => (
               <div key={v.tid} className="fact">
-                <span>{v.region}</span>
+                <span>{regionLabel(v.region)}</span>
                 <span className="mono small muted">{v.tid}</span>
               </div>
             ))}

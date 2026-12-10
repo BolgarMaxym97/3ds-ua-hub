@@ -36,18 +36,7 @@ export async function deepCheck(
   shots: Uint8Array[] = [],
   web: Uint8Array | null = null,
 ): Promise<DeepResult> {
-  const result: DeepResult = {
-    ok: false,
-    issues: [],
-    stats: { entries: 0, unpacked: 0, ipsRecords: 0, romfsFiles: 0, romfsSize: 0 },
-    variants: [],
-    icon: null,
-    banner: null,
-    shots: [],
-    web: null,
-    tree: "",
-    filelist: "",
-  };
+  const result = emptyResult();
 
   let titles: PatchTitle[] = [];
   try {
@@ -68,6 +57,50 @@ export async function deepCheck(
     result.issues.push({ level: "error", code: e.code, message: e.message });
   }
 
+  await checkPictures(result, icon, banner, shots, web);
+
+  if (result.issues.some((i) => i.level === "error")) return result;
+
+  const lines: string[] = [];
+  for (const title of titles) {
+    const files: Zippable = {};
+    for (const file of title.files) {
+      const data = unpack(patch, file.entry); // checkContent already unpacked each one: CRCs are good
+      files[file.path] = [data, { level: data.byteLength < 64 ? 0 : 6, mtime: new Date("2026-01-01T00:00:00Z") }];
+      lines.push(`${title.tid}/${file.path}\t${data.byteLength}\t${await sha256(data)}`);
+    }
+    result.variants.push({ tid: title.tid, ...(await output(zipSync(files))) });
+  }
+  result.filelist = lines.join("\n") + "\n";
+  result.tree = renderTree(titles);
+  result.ok = true;
+  return result;
+}
+
+export function emptyResult(): DeepResult {
+  return {
+    ok: false,
+    issues: [],
+    stats: { entries: 0, unpacked: 0, ipsRecords: 0, romfsFiles: 0, romfsSize: 0 },
+    variants: [],
+    icon: null,
+    banner: null,
+    shots: [],
+    web: null,
+    tree: "",
+    filelist: "",
+  };
+}
+
+// The pictures, decoded and cleaned into `result` (icon, banner, shots, web), their problems into
+// its issues. A CIA by link has only these to check here.
+export async function checkPictures(
+  result: DeepResult,
+  icon: Uint8Array,
+  banner: Uint8Array,
+  shots: Uint8Array[] = [],
+  web: Uint8Array | null = null,
+): Promise<void> {
   for (const [kind, bytes] of [["icon", icon], ["banner", banner]] as const) {
     const issues = checkImage(kind, bytes);
     const png = issues.length === 0 ? decodePng(bytes) : null;
@@ -91,23 +124,6 @@ export async function deepCheck(
     result.issues.push(...issues);
     if (clean instanceof Uint8Array && type) result.web = { ...(await output(clean)), type };
   }
-
-  if (result.issues.some((i) => i.level === "error")) return result;
-
-  const lines: string[] = [];
-  for (const title of titles) {
-    const files: Zippable = {};
-    for (const file of title.files) {
-      const data = unpack(patch, file.entry); // checkContent already unpacked each one: CRCs are good
-      files[file.path] = [data, { level: data.byteLength < 64 ? 0 : 6, mtime: new Date("2026-01-01T00:00:00Z") }];
-      lines.push(`${title.tid}/${file.path}\t${data.byteLength}\t${await sha256(data)}`);
-    }
-    result.variants.push({ tid: title.tid, ...(await output(zipSync(files))) });
-  }
-  result.filelist = lines.join("\n") + "\n";
-  result.tree = renderTree(titles);
-  result.ok = true;
-  return result;
 }
 
 async function output(bytes: Uint8Array): Promise<Output> {
