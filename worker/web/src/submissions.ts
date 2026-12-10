@@ -1,0 +1,106 @@
+// The website's side of worker/src/submissions.ts. Tokens of earlier submissions live in an
+// HttpOnly cookie the Worker sets; this code only sees the token of the one just made.
+
+import type { Issue } from "../../src/validate/rules";
+import type { Part, SubmissionMeta, SubmissionVariant } from "../../src/submission-form";
+
+export interface SubmissionView {
+  id: string;
+  kind: "new" | "update";
+  slug: string;
+  status: "reserved" | "validating" | "review" | "published" | "rejected" | "failed" | "expired";
+  title: string;
+  version: string;
+  authors: string;
+  variants: SubmissionVariant[];
+  created: string;
+  updated: string;
+  reason: string | null;
+  issues: Issue[];
+}
+
+export class ApiError extends Error {
+  constructor(readonly code: string, message: string, readonly status = 0) {
+    super(message);
+  }
+}
+
+async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: "same-origin", ...init });
+  } catch {
+    throw new ApiError("NETWORK", "Немає зв'язку з сервером. Перевірте інтернет і спробуйте ще раз.");
+  }
+  const body = (await response.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+  if (!response.ok) {
+    throw new ApiError(body?.error ?? `HTTP_${response.status}`, body?.message ?? "Сервер відповів помилкою.", response.status);
+  }
+  return body as T;
+}
+
+export function uploadStatus(api: string) {
+  return request<{ open: boolean; reason: "disabled" | "full" | "busy" | null; turnstile: string }>(`${api}/upload/status`);
+}
+
+export interface NewSubmission {
+  kind?: "update";
+  slug?: string;
+  owner_token?: string;
+  turnstile: string;
+  agree: boolean;
+  email: string;
+  meta: SubmissionMeta;
+  variants: SubmissionVariant[];
+  files: Record<Part, { size: number; sha256: string }>;
+}
+
+export function createSubmission(api: string, body: NewSubmission) {
+  return request<{ id: string; token: string; slug: string }>(`${api}/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// XMLHttpRequest, not fetch: only it reports upload progress.
+export function uploadPart(api: string, id: string, token: string, part: Part, file: Blob, onProgress: (sent: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", `${api}/submissions/${id}/${part}`);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      if (xhr.status === 204) return resolve();
+      let body: { error?: string; message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText) as typeof body;
+      } catch {
+        /* not JSON */
+      }
+      reject(new ApiError(body.error ?? `HTTP_${xhr.status}`, body.message ?? "Не вдалося завантажити файл.", xhr.status));
+    };
+    xhr.onerror = () => reject(new ApiError("UPLOAD_NETWORK", "Завантаження обірвалося. Перевірте інтернет і спробуйте ще раз."));
+    xhr.send(file);
+  });
+}
+
+export function finalizeSubmission(api: string, id: string, token: string) {
+  return request<{ status: string; issues?: Issue[] }>(`${api}/submissions/${id}/finalize`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export function getSubmission(api: string, id: string, token: string | null) {
+  return request<SubmissionView>(`${api}/submissions/${id}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+}
+
+export async function mySubmissions(api: string) {
+  return (await request<{ items: SubmissionView[] }>(`${api}/submissions/mine`)).items;
+}
+
+export async function sha256(data: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

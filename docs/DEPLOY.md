@@ -11,6 +11,7 @@ npm test                 # Vitest у рантаймі Workers, локальні 
 npm run typecheck
 npx wrangler d1 migrations apply 3ds-ua-hub --local    # один раз перед `npm run dev`
 npm run keygen && printf 'SIGNING_KEY=%s\n' "$(cat .signing-key.json)" > .dev.vars && rm .signing-key.json   # тестовий ключ для dev
+printf 'TURNSTILE_SECRET=1x0000000000000000000000000000000AA\nIP_SALT_KEY=%s\nVERDICT_HMAC=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" >> .dev.vars   # Turnstile, що завжди пропускає
 npm run dev              # http://localhost:8787
 ```
 
@@ -55,6 +56,66 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 
 Адреса `http://3ds-ua-hub.<акаунт>.workers.dev` іде в застосунок (`HUB_URL` в
 `app/source/paths.h`). Змінити її потім можна лише новою версією застосунку.
+
+## Завантаження перекладів через сайт
+
+Сайт (`worker/web`) збирається під час `wrangler deploy` і роздається тим самим Worker.
+Форма «Додати переклад» потребує кількох налаштувань (один раз):
+
+1. **Turnstile.** Dashboard → Turnstile → Add widget, домен `3ds-ua-hub.<акаунт>.workers.dev`,
+   режим Managed. Site key встав у `wrangler.jsonc` → `vars.TURNSTILE_SITE_KEY` (зараз там
+   тестовий ключ, з яким прод-секрет не пропустить жодної заявки). Secret key:
+   ```bash
+   npx wrangler secret put TURNSTILE_SECRET
+   ```
+2. **Сіль для лічильника заявок з IP** (будь-який довгий випадковий рядок, IP не зберігаються):
+   ```bash
+   openssl rand -hex 32 | npx wrangler secret put IP_SALT_KEY
+   ```
+3. **Листи зі статусом** (необов'язково). brevo.com → безкоштовний акаунт → Senders: підтвердь
+   `bolgar.maxym@gmail.com` (`vars.EMAIL_FROM`) → SMTP & API → API key:
+   ```bash
+   npx wrangler secret put BREVO_API_KEY
+   ```
+   Без ключа листи не надсилаються, решта працює.
+4. **Глибока перевірка (GitHub Action `validate-submission.yml`).** Workflow має бути в `main`.
+   Fine-grained token лише на цей репозиторій, право **Contents: Read and write**:
+   ```bash
+   npx wrangler secret put GH_DISPATCH_TOKEN
+   V=$(openssl rand -hex 32)
+   printf %s "$V" | gh secret set VERDICT_HMAC --repo BolgarMaxym97/3ds-ua-hub
+   printf %s "$V" | npx wrangler secret put VERDICT_HMAC
+   unset V
+   gh variable set HUB_URL --repo BolgarMaxym97/3ds-ua-hub --body https://3ds-ua-hub.<акаунт>.workers.dev
+   ```
+   Токен живе до року: коли він спливе, заявки падатимуть з «не вдалося запустити перевірку».
+   Локально Action можна прогнати на заявці з `wrangler dev` (`VERDICT_HMAC` з `.dev.vars`):
+   `HUB_URL=http://127.0.0.1:8787 SUBMISSION_ID=<id> VERDICT_HMAC=… npm run validate-submission`.
+5. **Модерація в Telegram.** Бот від @BotFather (натисни в ньому Start), свій ID — від @userinfobot:
+   ```bash
+   npx wrangler secret put TG_BOT_TOKEN
+   npx wrangler secret put ADMIN_TG_ID
+   W=$(openssl rand -hex 32); printf %s "$W" | npx wrangler secret put TG_WEBHOOK_SECRET
+   # після deploy:
+   read -s T; curl -s "https://api.telegram.org/bot$T/setWebhook" -d url=https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/tg/webhook \
+     -d secret_token="$W" -d 'allowed_updates=["callback_query"]'; unset T W
+   ```
+   Бот пише лише `ADMIN_TG_ID` і слухає лише його кнопки. Якщо Telegram був недоступний, Cron
+   надішле повідомлення ще раз протягом години.
+6. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
+   перевірки. Правило lifecycle — запасний варіант, якщо Cron колись не спрацює:
+   ```bash
+   npx wrangler r2 bucket lifecycle add 3ds-ua-hub-files incoming-cleanup --prefix incoming/ --expire-days 14
+   ```
+7. Міграція й деплой:
+   ```bash
+   npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0009_submissions.sql ✅, 0010_submission_notified.sql ✅
+   npx wrangler deploy
+   curl -s https://3ds-ua-hub.<акаунт>.workers.dev/v1/upload/status   # очікуй {"open":true,...}
+   ```
+
+Закрити прийом: `vars.UPLOADS_ENABLED` будь-що, крім `"true"`, і `wrangler deploy`. Форма
+закривається й сама, коли в R2 лишилося б менше 1 ГБ вільного місця з 10 ГБ.
 
 ## Чому HTTP, а не HTTPS
 

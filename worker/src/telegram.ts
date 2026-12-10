@@ -1,0 +1,216 @@
+// The moderator's side: a Telegram bot.
+//
+// notifyModerator - once the GitHub Action passed a submission: the banner and the icon, what the
+//                   form says, the warnings, download links for trying it in Azahar, the archive's
+//                   folders and filelist.txt; buttons ✅ / ❌ under it.
+// POST /v1/tg/webhook - the buttons. Only with setWebhook's secret_token, and only ADMIN_TG_ID's.
+// GET  /v1/mod/<id>/<name>?e=&s= - a built file for the moderator, by a link that expires.
+
+import { outKey } from "./action";
+import type { Outbound } from "./outbound";
+import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
+import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
+import { fail, json, type Report, type SubmissionRow } from "./submissions";
+
+const LINK_DAYS = 7;
+const MOD_FILE = /^\/v1\/mod\/([0-9a-f]{16})\/([0-9A-F]{16}\.zip|filelist\.txt)$/;
+const REASON_LABELS: Record<RejectReason, string> = {
+  piracy: "Піратство / чужий",
+  broken: "Зламаний",
+  duplicate: "Дубль",
+  other: "Інше",
+};
+
+export async function handleTelegram(request: Request, env: Env, out: Outbound): Promise<Response | null> {
+  const { pathname } = new URL(request.url);
+  if (pathname === "/v1/tg/webhook") return request.method === "POST" ? webhook(request, env, out) : new Response(null, { status: 405 });
+  const file = MOD_FILE.exec(pathname);
+  if (file) return request.method === "GET" ? modFile(request, env, file[1], file[2]) : new Response(null, { status: 405 });
+  return null;
+}
+
+// --- the message
+
+export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRow, origin: string): Promise<boolean> {
+  if (!env.TG_BOT_TOKEN || !env.ADMIN_TG_ID) return false;
+  const chat = env.ADMIN_TG_ID;
+  const meta = JSON.parse(row.meta_json) as SubmissionMeta;
+  const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
+  const report = JSON.parse(row.report_json ?? "{}") as Report;
+
+  const pictures = new FormData();
+  pictures.append("chat_id", chat);
+  pictures.append(
+    "media",
+    JSON.stringify([
+      { type: "photo", media: "attach://banner", caption: `#${row.id} · ${meta.title}`.slice(0, 1000) },
+      { type: "photo", media: "attach://icon" },
+    ]),
+  );
+  for (const name of ["banner", "icon"] as const) {
+    const object = await env.FILES.get(outKey(row.id, `${name}.png`));
+    if (object) pictures.append(name, new Blob([await object.arrayBuffer()], { type: "image/png" }), `${name}.png`);
+  }
+  await out.telegram("sendMediaGroup", pictures);
+
+  const sent = await out.telegram("sendMessage", {
+    chat_id: chat,
+    text: await summary(env, row, meta, variants, report, origin),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: decisionButtons(row.id) },
+  });
+  if (!sent) return false;
+
+  if (report.tree) {
+    await out.telegram("sendMessage", { chat_id: chat, text: `<pre>${escape(report.tree)}</pre>`, parse_mode: "HTML" });
+  }
+  const list = await env.FILES.get(outKey(row.id, "filelist.txt"));
+  if (list) {
+    const doc = new FormData();
+    doc.append("chat_id", chat);
+    doc.append("document", new Blob([await list.arrayBuffer()], { type: "text/plain" }), `filelist-${row.id}.txt`);
+    await out.telegram("sendDocument", doc);
+  }
+  await env.DB.prepare("UPDATE submissions SET notified_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(row.id).run();
+  return true;
+}
+
+// Telegram takes 4096 characters: without the description when the rest is long.
+async function summary(env: Env, row: SubmissionRow, meta: SubmissionMeta, variants: SubmissionVariant[], report: Report, origin: string): Promise<string> {
+  const full = await summaryText(env, row, meta, variants, report, origin, true);
+  return full.length <= 4000 ? full : summaryText(env, row, meta, variants, report, origin, false);
+}
+
+async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, variants: SubmissionVariant[], report: Report, origin: string, texts: boolean): Promise<string> {
+  const s = report.stats;
+  const lines = [
+    `${row.kind === "update" ? "🔄 Оновлення" : "🆕"} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
+    `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
+    `Каталог: <code>${row.slug}</code>`,
+    `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
+    s ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
+    "",
+    "<b>Ігри:</b>",
+    ...(await Promise.all(
+      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? 0)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>`),
+    )),
+  ];
+  if (texts) lines.push("", "<b>Опис:</b>", escape(cut(meta.description, 500)));
+  if (texts && meta.changelog) lines.push("", "<b>Що нового:</b>", escape(cut(meta.changelog, 300)));
+  const warnings = report.issues.filter((i) => i.level === "warning");
+  if (warnings.length > 0) lines.push("", "⚠️ <b>Подивись уважно:</b>", ...warnings.slice(0, 8).map((w) => `• ${escape(cut(w.message, 160))}`));
+  lines.push("", "Zip ставиться в Azahar у <code>sdmc/luma/titles/&lt;TID&gt;/</code>. Посилання діють 7 днів.");
+  return lines.filter((l, i, all) => l !== "" || all[i - 1] !== "").join("\n");
+}
+
+function decisionButtons(id: string) {
+  return [[{ text: "✅ Опублікувати", callback_data: `pub:${id}` }, { text: "❌ Відхилити", callback_data: `rej:${id}` }]];
+}
+
+function reasonButtons(id: string) {
+  return [
+    ...(Object.keys(REJECT_REASONS) as RejectReason[]).map((r) => [{ text: REASON_LABELS[r], callback_data: `rej:${id}:${r}` }]),
+    [{ text: "↩ Назад", callback_data: `back:${id}` }],
+  ];
+}
+
+// --- the buttons
+
+interface CallbackQuery {
+  id: string;
+  from: { id: number };
+  data?: string;
+  message?: { message_id: number; chat: { id: number }; text?: string };
+}
+
+async function webhook(request: Request, env: Env, out: Outbound): Promise<Response> {
+  const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+  if (!env.TG_WEBHOOK_SECRET || secret !== env.TG_WEBHOOK_SECRET) return new Response(null, { status: 401 });
+  const update = (await request.json().catch(() => null)) as { callback_query?: CallbackQuery } | null;
+  const query = update?.callback_query;
+  // Anything else (messages, other people's taps) is answered 200 and ignored, so Telegram does not retry it.
+  if (!query?.data || !query.message || String(query.from.id) !== env.ADMIN_TG_ID) return new Response(null, { status: 200 });
+
+  const match = /^(pub|rej|back):([0-9a-f]{16})(?::(\w+))?$/.exec(query.data);
+  if (!match) return answer(out, query, "Невідома кнопка");
+  const [, action, id, reason] = match;
+  const where = { chat_id: query.message.chat.id, message_id: query.message.message_id };
+
+  if (action === "rej" && !reason) {
+    await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: reasonButtons(id) } });
+    return answer(out, query, "Чому відхилити?");
+  }
+  if (action === "back") {
+    await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: decisionButtons(id) } });
+    return answer(out, query, "");
+  }
+
+  const row = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first<SubmissionRow>();
+  if (!row) return answer(out, query, "Заявку не знайдено");
+  const origin = new URL(request.url).origin;
+  const decision =
+    action === "pub"
+      ? await publishSubmission(env, out, row, origin)
+      : reason in REJECT_REASONS
+        ? await rejectSubmission(env, out, row, reason as RejectReason, origin)
+        : { ok: false as const, message: "Невідома причина" };
+  if (!decision.ok) return answer(out, query, decision.message);
+
+  const result = action === "pub" ? `✅ Опубліковано: ${origin}/3ds/t/${decision.slug}` : `❌ Відхилено: ${REASON_LABELS[reason as RejectReason]}`;
+  await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: [] } });
+  await out.telegram("sendMessage", { chat_id: where.chat_id, text: `#${id} ${result}`, reply_parameters: { message_id: where.message_id } });
+  return answer(out, query, action === "pub" ? "Опубліковано" : "Відхилено");
+}
+
+async function answer(out: Outbound, query: CallbackQuery, text: string): Promise<Response> {
+  await out.telegram("answerCallbackQuery", { callback_query_id: query.id, text: text.slice(0, 190) });
+  return json({ ok: true });
+}
+
+// --- files for the moderator
+
+async function linkSignature(env: Env, id: string, name: string, expires: number): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.VERDICT_HMAC ?? ""), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`mod\n${id}\n${name}\n${expires}`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function modLink(env: Env, origin: string, id: string, name: string): Promise<string> {
+  const expires = Math.floor(Date.now() / 1000) + LINK_DAYS * 86400;
+  return `${origin}/v1/mod/${id}/${name}?e=${expires}&s=${await linkSignature(env, id, name, expires)}`;
+}
+
+async function modFile(request: Request, env: Env, id: string, name: string): Promise<Response> {
+  const url = new URL(request.url);
+  const expires = Number(url.searchParams.get("e"));
+  if (!env.VERDICT_HMAC || !Number.isInteger(expires) || expires < Date.now() / 1000) return fail(403, "EXPIRED", "Посилання недійсне.");
+  if (url.searchParams.get("s") !== (await linkSignature(env, id, name, expires))) return fail(403, "EXPIRED", "Посилання недійсне.");
+  const object = await env.FILES.get(outKey(id, name));
+  if (!object) return fail(404, "NOT_FOUND", "Файлу вже немає: заявку вирішено.");
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": name.endsWith(".zip") ? "application/zip" : "text/plain; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${id}-${name}"`,
+      "Content-Length": String(object.size),
+    },
+  });
+}
+
+// --- text
+
+function escape(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function cut(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function pct(value: number | null): string {
+  return value === null ? "не вказано" : `${value}%`;
+}
+
+function mb(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+}

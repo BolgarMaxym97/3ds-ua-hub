@@ -13,6 +13,41 @@
 	"observability": {
 		"enabled": false
 	},
+	// The website (worker/web, a React SPA). `npm run build:web` fills web/dist; wrangler dev and
+	// deploy run it first. Requests for static files are free and do not count against the Worker's
+	// daily requests; only the API below runs the Worker.
+	"build": {
+		"command": "npm run build:web"
+	},
+	"assets": {
+		"directory": "./web/dist",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/v1/*", "/dl/*"]
+	},
+	"vars": {
+		// How long one built catalog is served from memory (src/index.ts); the tests set 0.
+		"CATALOG_CACHE_SECONDS": "60",
+		// "true" opens the upload form (src/submissions.ts); anything else closes it.
+		"UPLOADS_ENABLED": "true",
+		// Public half of the Turnstile widget. This one is Cloudflare's test key that always passes:
+		// replace it with the real widget's site key before deploying (docs/DEPLOY.md).
+		"TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+		// Sender of the status letters, verified in Brevo.
+		"EMAIL_FROM": "bolgar.maxym@gmail.com",
+		// Where the GitHub Action that checks submissions lives (.github/workflows/validate-submission.yml).
+		"GITHUB_REPO": "BolgarMaxym97/3ds-ua-hub",
+		// The public address, for links the hourly Cron puts in messages (no request to take it from).
+		"SITE_URL": "https://3ds-ua-hub.bolgar-maxym.workers.dev"
+	},
+	// Per IP and minute: starting a submission, and everything else under /v1/submissions.
+	"ratelimits": [
+		{ "name": "SUBMIT_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+		{ "name": "API_LIMIT", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
+	],
+	// Hourly: expire stale submissions and measure R2 (src/submissions.ts sweep).
+	"triggers": {
+		"crons": ["0 * * * *"]
+	},
 	"d1_databases": [
 		{
 			"binding": "DB",

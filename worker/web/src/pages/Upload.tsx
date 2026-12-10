@@ -1,0 +1,593 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { checkForm, parseGameVersion, PART_LIMITS, REGIONS, type FieldError, type Part, type Region, type SubmissionMeta } from "../../../src/submission-form";
+import type { Issue } from "../../../src/validate/rules";
+import { checkPatch, checkPicture, mb, type PatchCheck } from "../checkFiles";
+import type { ContactReason } from "../components/ContactModal";
+import { Link } from "../router";
+import { fetchCatalog, type CatalogItem } from "../api";
+import { ApiError, createSubmission, finalizeSubmission, uploadPart, uploadStatus, type NewSubmission } from "../submissions";
+import { Turnstile } from "../components/Turnstile";
+
+const STEPS = ["Правила", "Файли", "Інформація", "Відправка"];
+
+interface Picked<T> {
+  file: File;
+  check: T | null; // null while it is being checked
+}
+
+type PictureCheck = Awaited<ReturnType<typeof checkPicture>>;
+
+const EMPTY_META = { title: "", version: "1.0.0", authors: "", authors_url: "", description: "", changelog: "", text_pct: "100", textures_pct: "" };
+type MetaFields = typeof EMPTY_META;
+
+export function Upload({ api, onContact }: { api: string; onContact: (reason: ContactReason) => void }) {
+  const [step, setStep] = useState(1);
+  const [gate, setGate] = useState<{ open: boolean; turnstile: string } | null>(null);
+  const [patch, setPatch] = useState<Picked<PatchCheck> | null>(null);
+  const [icon, setIcon] = useState<Picked<PictureCheck> | null>(null);
+  const [banner, setBanner] = useState<Picked<PictureCheck> | null>(null);
+  const [regions, setRegions] = useState<Record<string, Region | "">>({});
+  const [versions, setVersions] = useState<Record<string, string>>({});
+  const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
+  const [email, setEmail] = useState("");
+  const [errors, setErrors] = useState<FieldError[]>([]);
+  // An update of a translation already in the catalog: which one, and the owner's token.
+  const [mode, setMode] = useState<"new" | "update">(() => (new URLSearchParams(location.search).has("update") ? "update" : "new"));
+  const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
+  const [target, setTarget] = useState(() => new URLSearchParams(location.search).get("update") ?? "");
+  const [ownerToken, setOwnerToken] = useState("");
+  const current = catalog?.find((t) => t.slug === target) ?? null;
+
+  useEffect(() => {
+    if (mode !== "update" || catalog) return;
+    fetchCatalog(api)
+      .then(setCatalog)
+      .catch((e: unknown) => onContact(failure(e)));
+  }, [api, mode, catalog, onContact]);
+
+  // What the catalog says now is the starting point of the update's form.
+  useEffect(() => {
+    if (!current) return;
+    setMeta({
+      title: current.title,
+      version: current.version,
+      authors: current.authors ?? "",
+      authors_url: current.authors_url ?? "",
+      description: current.description ?? "",
+      changelog: "",
+      text_pct: current.text === null ? "" : String(current.text),
+      textures_pct: current.textures === null ? "" : String(current.textures),
+    });
+  }, [current]);
+
+  useEffect(() => {
+    uploadStatus(api)
+      .then((s) => {
+        setGate({ open: s.open, turnstile: s.turnstile });
+        if (!s.open) onContact(closedReason(s.reason));
+      })
+      .catch((e: unknown) => {
+        setGate({ open: false, turnstile: "" });
+        onContact(failure(e));
+      });
+  }, [api, onContact]);
+
+  const pick = async (part: Part, file: File) => {
+    if (part === "patch") {
+      setPatch({ file, check: null });
+      const check = await checkPatch(file);
+      setPatch({ file, check });
+      setRegions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? ""])));
+      setVersions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? "0"])));
+    } else {
+      const set = part === "icon" ? setIcon : setBanner;
+      set({ file, check: null });
+      set({ file, check: await checkPicture(part, file) });
+    }
+  };
+
+  const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? [])];
+  const filesReady =
+    !!patch?.check && !!icon?.check && !!banner?.check && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
+  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && parseGameVersion(versions[tid]) !== null);
+
+  const change = (field: keyof MetaFields, value: string) => {
+    setMeta((old) => ({ ...old, [field]: value }));
+    setErrors((old) => old.filter((e) => e.field !== field));
+  };
+
+  const cleanMeta = (): SubmissionMeta => ({
+    ...meta,
+    authors_url: meta.authors_url || null,
+    changelog: meta.changelog || null,
+    text_pct: meta.text_pct === "" ? null : Number(meta.text_pct),
+    textures_pct: meta.textures_pct === "" ? null : Number(meta.textures_pct),
+  });
+
+  const variants = () => (patch?.check?.tids ?? []).map((tid) => ({ tid, region: regions[tid] as Region, game_version: parseGameVersion(versions[tid]) ?? 0 }));
+
+  const toSend = () => {
+    if (!patch?.check || !icon?.check || !banner?.check) return null;
+    return {
+      ...(mode === "update" ? { kind: "update" as const, slug: target, owner_token: ownerToken.trim() } : {}),
+      meta: cleanMeta(),
+      email,
+      variants: variants(),
+      files: {
+        patch: { size: patch.file.size, sha256: patch.check.sha256 },
+        icon: { size: icon.file.size, sha256: icon.check.sha256 },
+        banner: { size: banner.file.size, sha256: banner.check.sha256 },
+      },
+    };
+  };
+
+  const toStep4 = () => {
+    const found = checkForm({ ...toSend(), agree: true }).errors;
+    if (current && meta.version.trim() === current.version) found.push({ field: "version", message: `Версія ${current.version} уже в каталозі. Вкажіть нову.` });
+    setErrors(found);
+    if (found.length === 0) setStep(4);
+  };
+
+  return (
+    <main className="page page--narrow">
+      <h1>{mode === "update" ? "Оновити переклад" : "Додати переклад"}</h1>
+      <p className="lead">
+        Тільки Luma-патчі (LayeredFS), без CIA. Після автоматичної перевірки заявку переглядає модератор, зазвичай протягом доби.
+      </p>
+
+      <ol className="steps" aria-label="Кроки">
+        {STEPS.map((title, i) => (
+          <li key={title} className={i + 1 <= step ? "steps__item steps__item--done" : "steps__item"} aria-current={i + 1 === step ? "step" : undefined}>
+            <span className="steps__bar" />
+            <span>
+              {i + 1}. {title}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      {step === 1 && (
+        <section className="box">
+          <div className="segmented mode-switch" aria-label="Що надсилаєте">
+            <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>
+              Новий переклад
+            </button>
+            <button type="button" aria-pressed={mode === "update"} onClick={() => setMode("update")}>
+              Оновлення мого перекладу
+            </button>
+          </div>
+          {mode === "update" && (
+            <div className="form update-target">
+              <Field label="Переклад *">
+                <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={!catalog}>
+                  <option value="">{catalog ? "— виберіть —" : "Завантажуємо каталог…"}</option>
+                  {catalog?.map((t) => (
+                    <option key={t.slug} value={t.slug}>
+                      {t.title} · v{t.version}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Токен власника" hint="Його показали після першої заявки (uah_…). Якщо першу заявку надсилали з цього браузера, можна лишити порожнім.">
+                <input className="mono" value={ownerToken} maxLength={64} placeholder="uah_…" autoComplete="off" onChange={(e) => setOwnerToken(e.target.value)} />
+              </Field>
+              <p className="small muted">
+                Оновлення замінить архів, іконку, банер і опис. Ігри, яких немає в новому архіві, зникнуть з каталогу. Переклади, додані до сайту вручну,
+                так не оновити — напишіть мені.
+              </p>
+            </div>
+          )}
+          <h2>Що можна завантажувати</h2>
+          <ul className="rules">
+            <Rule ok>
+              Архів ZIP до <b>{mb(PART_LIMITS.patch).replace(",0", "")}</b> з текою гри, як на карті пам'яті: <span className="mono">luma/titles/&lt;TID&gt;/…</span> (можна й просто <span className="mono">&lt;TID&gt;/…</span>). Кілька регіонів — кілька тек з TID в одному архіві
+            </Rule>
+            <Rule ok>Дозволено: romfs/, code.ips, locale.txt і додаткові теки для code.ips (наприклад ua/)</Rule>
+            <Rule ok>exheader.bin можна, але модератор перевірить його окремо</Rule>
+            <Rule>Заборонено: CIA та інші файли ігор і програм, code.bin, exefs/, системні тайтли</Rule>
+            <Rule ok>Обов'язково: іконка PNG 48×48 і банер PNG 400×120</Rule>
+          </ul>
+          <p className="small muted">
+            Перекладаєте з ШІ? Є <Link href="/3ds/translators">скіли для агента</Link>: від дампу гри до готового патча.
+          </p>
+          <div className="box__actions box__actions--end">
+            <button type="button" className="button" disabled={!gate?.open || (mode === "update" && !current)} onClick={() => setStep(2)}>
+              {gate === null ? "Перевіряємо…" : "Далі"}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 2 && (
+        <section className="box">
+          <h2>Файли</h2>
+          <div className="drops">
+            <Drop label={`Патч ZIP · до ${mb(PART_LIMITS.patch).replace(",0", "")}`} accept=".zip,application/zip" picked={patch?.file} onPick={(f) => pick("patch", f)} wide>
+              {patch && <span className="small muted">{patch.check ? `${mb(patch.file.size)} · ${patch.check.entries} файлів` : "Перевіряємо…"}</span>}
+            </Drop>
+            <Drop label="Іконка 48×48" accept="image/png" picked={icon?.file} onPick={(f) => pick("icon", f)}>
+              {icon?.check && <img src={icon.check.url} width={48} height={48} alt="Іконка" className="game-icon" />}
+            </Drop>
+            <Drop label="Банер 400×120" accept="image/png" picked={banner?.file} onPick={(f) => pick("banner", f)}>
+              {banner?.check && <img src={banner.check.url} alt="Банер" className="drop__banner" />}
+            </Drop>
+          </div>
+
+          {patch?.check && (
+            <div className="report">
+              <div className="report__head">
+                <span>Звіт перевірки</span>
+                <span className={issues.some((i) => i.level === "error") ? "bad" : "good"}>
+                  {issues.some((i) => i.level === "error") ? `${issues.filter((i) => i.level === "error").length} помилки` : "Можна відправляти"}
+                </span>
+              </div>
+              {patch.check.tids.length > 0 && (
+                <ReportLine level="ok">
+                  ZIP коректний: {patch.check.entries} файлів, {mb(patch.check.unpacked)} після розпакування. Вміст: {patch.check.folders.join(", ")}
+                </ReportLine>
+              )}
+              {patch.check.ipsRecords > 0 && <ReportLine level="ok">code.ips: валідний IPS, {patch.check.ipsRecords} записів</ReportLine>}
+              {issues.map((issue, i) => (
+                <ReportLine key={i} level={issue.level}>
+                  {issue.message}
+                </ReportLine>
+              ))}
+              <ReportLine level="info">Глибока перевірка (розпаковка, CRC, картинки) запуститься після відправки</ReportLine>
+            </div>
+          )}
+
+          {filesReady && (
+            <fieldset className="regions">
+              <legend>Регіон і версія кожної гри</legend>
+              {patch!.check!.tids.map((tid) => (
+                <div key={tid} className="regions__row">
+                  <span className="mono">{tid}</span>
+                  <div className="regions__fields">
+                    <label>
+                      <span className="visually-hidden">Регіон {tid}</span>
+                      <select value={regions[tid] ?? ""} onChange={(e) => setRegions({ ...regions, [tid]: e.target.value as Region })}>
+                        <option value="">— регіон —</option>
+                        {REGIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={parseGameVersion(versions[tid]) === null ? "regions__version regions__version--bad" : "regions__version"}>
+                      <span className="small muted">Оновлення гри</span>
+                      <input className="mono" value={versions[tid] ?? "0"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
+                    </label>
+                  </div>
+                </div>
+              ))}
+              <p className="small muted">
+                Версія оновлення гри, під яку зроблено патч: <b>0</b> — гра без оновлень. Інакше — як показує FBI → Titles → оновлення гри (0004000E…)
+                → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть поставити патч на іншу версію: так code.ips не зламає гру.
+              </p>
+            </fieldset>
+          )}
+
+          {issues.some((i) => i.level === "error") && (
+            <p className="small">
+              Не розумієте, що не так?{" "}
+              <button type="button" className="link-button" onClick={() => onContact({ title: "Допомога з архівом", text: "Напишіть мені, що саме не виходить, і додайте текст помилки." })}>
+                Напишіть мені
+              </button>
+            </p>
+          )}
+          <div className="box__actions">
+            <button type="button" className="button button--ghost" onClick={() => setStep(1)}>
+              Назад
+            </button>
+            <button type="button" className="button" disabled={!regionsReady} onClick={() => setStep(3)}>
+              Далі
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 3 && (
+        <section className="box box--split">
+          <div className="form">
+            <h2>Інформація про переклад</h2>
+            <Field label="Назва гри *" hint="Оригінальна назва латиницею" error={errorOf(errors, "title")}>
+              <input value={meta.title} maxLength={80} onChange={(e) => change("title", e.target.value)} />
+            </Field>
+            <div className="form__pair">
+              <Field label="Версія *" error={errorOf(errors, "version")}>
+                <input className="mono" value={meta.version} maxLength={16} onChange={(e) => change("version", e.target.value)} />
+              </Field>
+              <Field label="Автори *" error={errorOf(errors, "authors")}>
+                <input value={meta.authors} maxLength={120} onChange={(e) => change("authors", e.target.value)} />
+              </Field>
+              <Field label="Текст, %" error={errorOf(errors, "text_pct")}>
+                <input type="number" min={0} max={100} value={meta.text_pct} onChange={(e) => change("text_pct", e.target.value)} />
+              </Field>
+              <Field label="Текстури, %" error={errorOf(errors, "textures_pct")}>
+                <input type="number" min={0} max={100} value={meta.textures_pct} onChange={(e) => change("textures_pct", e.target.value)} />
+              </Field>
+            </div>
+            <Field label="Посилання на авторів (https)" error={errorOf(errors, "authors_url")}>
+              <input type="url" placeholder="https://t.me/…" value={meta.authors_url} maxLength={200} onChange={(e) => change("authors_url", e.target.value)} />
+            </Field>
+            <Field label="Опис *" error={errorOf(errors, "description")}>
+              <textarea rows={4} placeholder="Що перекладено, особливості, подяки" maxLength={2000} value={meta.description} onChange={(e) => change("description", e.target.value)} />
+            </Field>
+            <Field label="Що нового">
+              <textarea rows={2} placeholder="Один пункт на рядок" maxLength={2000} value={meta.changelog} onChange={(e) => change("changelog", e.target.value)} />
+            </Field>
+            <Field label="Email для статусу заявки *" hint="Зберігається тільки до рішення по заявці. Лист може потрапити в спам." error={errorOf(errors, "email")}>
+              <input type="email" placeholder="you@example.com" value={email} maxLength={254} onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors((old) => old.filter((x) => x.field !== "email"));
+                }} />
+            </Field>
+          </div>
+          <aside className="preview">
+            <div className="small muted strong-caps">ТАК ВИГЛЯДАТИМЕ В КАТАЛОЗІ</div>
+            <div className="card">
+              <div className="card__top">
+                {icon?.check ? <img src={icon.check.url} width={48} height={48} alt="" className="game-icon" /> : <div className="game-icon" />}
+                <div className="card__title">
+                  <div className="strong">{meta.title || "Назва гри"}</div>
+                  <div className="small muted">{meta.authors || "Автори"}</div>
+                </div>
+              </div>
+              <div className="chips">
+                <span className="chip chip--mono">v{meta.version}</span>
+                {[...new Set(variants().map((v) => v.region))].map((r) => (
+                  <span key={r} className="chip">
+                    {r}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </aside>
+          <div className="box__actions box__actions--full">
+            <button type="button" className="button button--ghost" onClick={() => setStep(2)}>
+              Назад
+            </button>
+            <button type="button" className="button" onClick={toStep4}>
+              Далі
+            </button>
+          </div>
+        </section>
+      )}
+
+      {step === 4 && gate && (
+        <Send
+          api={api}
+          siteKey={gate.turnstile}
+          files={{ patch: patch!.file, icon: icon!.file, banner: banner!.file }}
+          body={toSend()!}
+          onBack={() => setStep(3)}
+          onContact={onContact}
+        />
+      )}
+    </main>
+  );
+}
+
+function Send({
+  api,
+  siteKey,
+  files,
+  body,
+  onBack,
+  onContact,
+}: {
+  api: string;
+  siteKey: string;
+  files: Record<Part, File>;
+  body: Omit<NewSubmission, "turnstile" | "agree">;
+  onBack: () => void;
+  onContact: (reason: ContactReason) => void;
+}) {
+  const [token, setToken] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [sent, setSent] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ id: string; token: string } | null>(null);
+  const [problems, setProblems] = useState<Issue[]>([]);
+  const turnstileKey = useRef(0);
+  const total = files.patch.size + files.icon.size + files.banner.size;
+
+  const send = async () => {
+    setBusy(true);
+    setProblems([]);
+    try {
+      const created = await createSubmission(api, { ...body, turnstile: token, agree });
+      let before = 0;
+      for (const part of ["icon", "banner", "patch"] as const) {
+        const offset = before;
+        await uploadPart(api, created.id, created.token, part, files[part], (n) => setSent(offset + n));
+        before += files[part].size;
+      }
+      setSent(total);
+      await finalizeSubmission(api, created.id, created.token);
+      setDone({ id: created.id, token: created.token });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "CHECK_FAILED") setProblems([{ level: "error", code: e.code, message: e.message }]);
+      onContact(failure(e));
+      // A Turnstile token works once: a new try needs a new widget.
+      turnstileKey.current++;
+      setToken("");
+      setSent(0);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (done) {
+    return (
+      <section className="box">
+        <h2>Відправка</h2>
+        <Progress sent={total} total={total} />
+        <div className="success">
+          <div className="strong">Заявку прийнято. Перевірка триває кілька хвилин.</div>
+          <p className="muted">
+            Ваш токен власника. Збережіть його: без нього не вийде оновити переклад. Посилання на статус ми надіслали на email, а заявка вже є в «Моїх
+            заявках» у цьому браузері.
+          </p>
+          <CopyField value={done.token} />
+          <Link href={`/3ds/submission/${done.id}`} className="strong">
+            Перейти до статусу заявки →
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="box">
+      <h2>Відправка</h2>
+      <Turnstile key={turnstileKey.current} siteKey={siteKey} onToken={setToken} />
+      <label className="check">
+        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+        Я автор перекладу або маю дозвіл його публікувати. В архіві немає файлів гри, тільки змінені ресурси.
+      </label>
+      {busy && <Progress sent={sent} total={total} />}
+      {problems.length > 0 && (
+        <div className="notice notice--error">
+          {problems.map((p, i) => (
+            <p key={i}>{p.message}</p>
+          ))}
+        </div>
+      )}
+      <div className="box__actions">
+        <button type="button" className="button button--ghost" disabled={busy} onClick={onBack}>
+          Назад
+        </button>
+        <button type="button" className="button" disabled={busy || !agree || !token} onClick={send}>
+          {busy ? "Відправляємо…" : "Відправити заявку"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Progress({ sent, total }: { sent: number; total: number }) {
+  return (
+    <div className="progress">
+      <div className="progress__label small">
+        <span className="muted">Завантажено</span>
+        <span>
+          {mb(sent)} / {mb(total)}
+        </span>
+      </div>
+      <div className="progress__track">
+        <div className="progress__bar" style={{ width: `${Math.round((sent / total) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function CopyField({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="copy">
+      <code className="copy__value">{value}</code>
+      <button
+        type="button"
+        className="button button--ghost"
+        onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}
+      >
+        {copied ? "Скопійовано" : "Копіювати"}
+      </button>
+    </div>
+  );
+}
+
+function Rule({ ok = false, children }: { ok?: boolean; children: ReactNode }) {
+  return (
+    <li className="rule">
+      <Mark level={ok ? "ok" : "error"} />
+      <span>{children}</span>
+    </li>
+  );
+}
+
+function ReportLine({ level, children }: { level: "ok" | "info" | Issue["level"]; children: ReactNode }) {
+  return (
+    <div className="report__line">
+      <Mark level={level} />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function Mark({ level }: { level: "ok" | "info" | "warning" | "error" }) {
+  if (level === "error") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#f87171" strokeWidth="2.2" role="img" aria-label="Помилка" className="mark">
+        <circle cx="9" cy="9" r="7" />
+        <path d="M6.5 6.5l5 5M11.5 6.5l-5 5" />
+      </svg>
+    );
+  }
+  if (level === "warning" || level === "info") {
+    return (
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#facc15" strokeWidth="2.2" role="img" aria-label="Увага" className="mark">
+        <path d="M9 3l7 12H2z" />
+        <path d="M9 8v3" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#60a5fa" strokeWidth="2.2" role="img" aria-label="OK" className="mark">
+      <path d="M4 9l3 3 7-7" />
+    </svg>
+  );
+}
+
+function Drop({ label, accept, picked, onPick, wide = false, children }: { label: string; accept: string; picked?: File; onPick: (file: File) => void; wide?: boolean; children?: ReactNode }) {
+  const [over, setOver] = useState(false);
+  return (
+    <label
+      className={`drop${picked ? " drop--picked" : ""}${over ? " drop--over" : ""}${wide ? " drop--wide" : ""}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const file = e.dataTransfer.files[0];
+        if (file) onPick(file);
+      }}
+    >
+      <span className="drop__label">{label}</span>
+      {children}
+      <span className="mono small drop__name">{picked ? picked.name : "Перетягніть файл або натисніть"}</span>
+      {picked && <span className="small link-like">Замінити файл</span>}
+      <input type="file" accept={accept} className="visually-hidden" onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
+    </label>
+  );
+}
+
+function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
+  return (
+    <label className={error ? "field field--error" : "field"}>
+      {label}
+      {children}
+      {error ? <span className="field__error">{error}</span> : hint && <span className="small muted">{hint}</span>}
+    </label>
+  );
+}
+
+function errorOf(errors: FieldError[], field: string): string | undefined {
+  return errors.find((e) => e.field === field)?.message;
+}
+
+function closedReason(reason: string | null): ContactReason {
+  if (reason === "full") return { title: "Місця немає", text: "У сховищі закінчується місце, тож прийом заявок на паузі. Напишіть мені — додам переклад вручну.", code: "UPLOAD_FULL" };
+  if (reason === "busy") return { title: "Забагато заявок", text: "Зараз на перевірці багато заявок. Спробуйте за кілька годин або напишіть мені.", code: "UPLOAD_BUSY" };
+  return { title: "Прийом вимкнено", text: "Прийом перекладів тимчасово вимкнено. Напишіть мені — додам вручну.", code: "UPLOAD_DISABLED" };
+}
+
+export function failure(e: unknown): ContactReason {
+  if (e instanceof ApiError) return { title: "Не вдалося надіслати", text: e.message, code: e.code };
+  return { title: "Не вдалося надіслати", text: "Щось пішло не так. Напишіть мені — розберемось або я додам переклад вручну.", code: "UNKNOWN" };
+}

@@ -1,0 +1,395 @@
+import { createExecutionContext, SELF, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { zipSync, zlibSync, type Zippable } from "fflate";
+import { beforeEach, describe, expect, it } from "vitest";
+import { EMPTY_SHA256, signRequest } from "../src/action-auth";
+import { outKey } from "../src/action";
+import type { Outbound } from "../src/outbound";
+import { variantKeys } from "../src/publish";
+import { handleTelegram } from "../src/telegram";
+import { handleSubmissions, incomingKey } from "../src/submissions";
+import { crc32 } from "../src/validate/content";
+import { decodePng, deepCheck, sha256 } from "../src/validate/deep";
+import { readDirectory } from "../src/validate/zip";
+
+const BASE = "https://hub.example";
+const TID = "0004000000053F00";
+const bytes = (s: string) => new TextEncoder().encode(s);
+
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.byteLength);
+  out.set(bytes(type), 4);
+  out.set(data, 8);
+  view.setUint32(8 + data.byteLength, crc32(out.subarray(4, 8 + data.byteLength)));
+  return out;
+}
+
+// A real RGBA picture: a filter byte and four zero bytes per pixel, deflated.
+function png(width: number, height: number, extra: Uint8Array[] = []): Uint8Array {
+  const ihdr = new Uint8Array(13);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    ...extra,
+    chunk("IDAT", zlibSync(new Uint8Array(height * (1 + width * 4)))),
+    chunk("IEND", new Uint8Array()),
+  ];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.byteLength;
+  }
+  return out;
+}
+
+const PATCH = zipSync({
+  [`release/luma/titles/${TID}/romfs/Message/Talk.msbt`]: bytes("привіт ".repeat(50)),
+  [`release/luma/titles/${TID}/locale.txt`]: bytes("EUR EN"),
+  "release/README.md": bytes("read me"),
+} as Zippable);
+const ICON = png(48, 48, [chunk("tEXt", bytes("Software\0Photoshop"))]);
+const BANNER = png(400, 120);
+
+describe("deep check", () => {
+  it("rebuilds one Hub zip per game with its files at the root", async () => {
+    const result = await deepCheck(PATCH, ICON, BANNER);
+    expect(result.issues.filter((i) => i.level === "error")).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.variants.map((v) => v.tid)).toEqual([TID]);
+    expect(readDirectory(result.variants[0].bytes).map((e) => e.name).sort()).toEqual(["locale.txt", "romfs/Message/Talk.msbt"]);
+    expect(result.variants[0].sha256).toBe(await sha256(result.variants[0].bytes));
+    expect(result.filelist).toContain(`${TID}/romfs/Message/Talk.msbt\t650\t`);
+    expect(result.tree).toContain("romfs/  (1 файл");
+  });
+
+  it("drops text and other extras from the pictures", async () => {
+    const result = await deepCheck(PATCH, ICON, BANNER);
+    expect(result.icon!.size).toBeLessThan(ICON.byteLength);
+    expect(new TextDecoder().decode(result.icon!.bytes)).not.toContain("Photoshop");
+    expect(decodePng(result.icon!.bytes)).toBeInstanceOf(Uint8Array);
+  });
+
+  it("finds a damaged picture", async () => {
+    const broken = BANNER.slice();
+    broken[broken.length - 20] ^= 0xff; // inside IDAT: its CRC no longer matches
+    const result = await deepCheck(PATCH, ICON, broken);
+    expect(result.ok).toBe(false);
+    expect(result.issues.map((i) => i.code)).toContain("BROKEN_PNG");
+  });
+
+  it("builds nothing when the archive has errors", async () => {
+    const bad = zipSync({ [`luma/titles/${TID}/code.bin`]: bytes("x") } as Zippable);
+    const result = await deepCheck(bad, ICON, BANNER);
+    expect(result.ok).toBe(false);
+    expect(result.variants).toEqual([]);
+  });
+});
+
+// --- the Worker's routes for the Action
+
+const mails: string[] = [];
+const tg: { method: string; body: Record<string, unknown> | FormData }[] = [];
+const out: Outbound = {
+  verifyTurnstile: async () => true,
+  sendEmail: async (_to, subject) => void mails.push(subject),
+  dispatchValidation: async () => "ok",
+  telegram: async (method, body) => {
+    tg.push({ method, body });
+    return { message_id: 1 };
+  },
+};
+
+async function call(path: string, init: RequestInit = {}) {
+  const ctx = createExecutionContext();
+  const headers = new Headers(init.headers);
+  headers.set("CF-Connecting-IP", `10.1.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`);
+  const response = await handleSubmissions(new Request(BASE + path, { ...init, headers }), env, ctx, out);
+  await waitOnExecutionContext(ctx);
+  return response!;
+}
+
+async function signed(method: string, path: string, body?: Uint8Array | string, time?: number) {
+  const data = typeof body === "string" ? bytes(body) : body;
+  const headers = await signRequest("test-hmac", method, path, data ? await sha256(data) : EMPTY_SHA256, time);
+  if (data) headers["Content-Length"] = String(data.byteLength);
+  return call(path, { method, headers, body: data });
+}
+
+// A submission as finalize leaves it: files in R2, waiting for the Action.
+let lastToken = "";
+
+async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
+  const files = { patch: PATCH, icon: ICON, banner: BANNER };
+  const form = {
+    ...extra,
+    turnstile: "t",
+    agree: true,
+    email: "author@example.com",
+    meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version, authors: "Хтось", description: "Перекладено всю гру повністю." },
+    variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
+    files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
+  };
+  const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
+  const created = (await response.json()) as { id: string; token: string; error?: string };
+  if (response.status !== 201) throw new Error(created.error);
+  lastToken = created.token;
+  for (const [part, data] of Object.entries(files)) {
+    await call(`/v1/submissions/${created.id}/${part}`, { method: "PUT", body: data, headers: { Authorization: `Bearer ${created.token}`, "Content-Length": String(data.byteLength) } });
+  }
+  const done = await call(`/v1/submissions/${created.id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${created.token}` } });
+  expect(done.status).toBe(200);
+  return created.id;
+}
+
+async function status(id: string) {
+  return env.DB.prepare("SELECT status, report_json, email FROM submissions WHERE id = ?").bind(id).first<{ status: string; report_json: string; email: string | null }>();
+}
+
+beforeEach(async () => {
+  mails.length = 0;
+  tg.length = 0;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM submissions"),
+    env.DB.prepare("DELETE FROM translations"),
+    env.DB.prepare("INSERT OR REPLACE INTO storage_usage (id, bytes, measured_at) VALUES (1, 0, '2026-12-09T00:00:00Z')"),
+  ]);
+});
+
+describe("action routes", () => {
+  it("refuses unsigned, wrongly signed and old requests", async () => {
+    const id = await validating();
+    expect((await call(`/v1/submissions/${id}/action`)).status).toBe(401);
+    const forged = await signRequest("wrong", "GET", `/v1/submissions/${id}/action`, EMPTY_SHA256);
+    expect((await call(`/v1/submissions/${id}/action`, { headers: forged })).status).toBe(401);
+    expect((await signed("GET", `/v1/submissions/${id}/action`, undefined, Math.floor(Date.now() / 1000) - 600)).status).toBe(401);
+  });
+
+  it("hands out the files and takes the verdict", async () => {
+    const id = await validating();
+    const info = (await (await signed("GET", `/v1/submissions/${id}/action`)).json()) as { files: { patch: { sha256: string } } };
+    expect(info.files.patch.sha256).toBe(await sha256(PATCH));
+    const patch = new Uint8Array(await (await signed("GET", `/v1/submissions/${id}/action/patch`)).arrayBuffer());
+    expect(patch).toEqual(PATCH);
+
+    const result = await deepCheck(PATCH, ICON, BANNER);
+    for (const v of result.variants) expect((await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes)).status).toBe(204);
+    await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
+    await signed("PUT", `/v1/submissions/${id}/action/out/banner.png`, result.banner!.bytes);
+
+    const verdict = JSON.stringify({
+      ok: true,
+      issues: result.issues,
+      stats: result.stats,
+      tree: result.tree,
+      variants: result.variants.map(({ tid, size, sha256 }) => ({ tid, size, sha256 })),
+      icon: { size: result.icon!.size, sha256: result.icon!.sha256 },
+      banner: { size: result.banner!.size, sha256: result.banner!.sha256 },
+    });
+    expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
+    const row = await status(id);
+    expect(row?.status).toBe("review");
+    expect(JSON.parse(row!.report_json).outputs.variants[0].tid).toBe(TID);
+    expect(await env.FILES.head(outKey(id, `${TID}.zip`))).not.toBeNull();
+  });
+
+  it("will not pass a verdict whose zips never arrived", async () => {
+    const id = await validating();
+    const verdict = JSON.stringify({ ok: true, issues: [], stats: {}, tree: "", variants: [{ tid: TID, size: 10, sha256: "a".repeat(64) }], icon: { size: 1, sha256: "b".repeat(64) }, banner: { size: 1, sha256: "c".repeat(64) } });
+    expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(409);
+    expect((await status(id))?.status).toBe("validating");
+  });
+
+  it("fails the submission, removes its files and writes to the author", async () => {
+    const id = await validating();
+    await signed("PUT", `/v1/submissions/${id}/action/out/filelist.txt`, bytes("x"));
+    const verdict = JSON.stringify({ ok: false, issues: [{ level: "error", code: "BAD_IPS", message: "code.ips зламаний" }], stats: {}, tree: "", variants: [], icon: null, banner: null });
+    expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
+    expect(await status(id)).toMatchObject({ status: "failed", email: null });
+    expect(await env.FILES.head(incomingKey(id, "patch"))).toBeNull();
+    expect(await env.FILES.head(outKey(id, "filelist.txt"))).toBeNull();
+    expect(mails.at(-1)).toContain("не пройшла перевірку");
+  });
+
+  it("accepts nothing once the submission left validating", async () => {
+    const id = await validating();
+    await env.DB.prepare("UPDATE submissions SET status = 'review' WHERE id = ?").bind(id).run();
+    expect((await signed("GET", `/v1/submissions/${id}/action/patch`)).status).toBe(409);
+  });
+});
+
+// --- moderation: the Action passes it, the bot shows it, a button decides
+
+async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
+  const id = await validating(extra, version);
+  const result = await deepCheck(PATCH, ICON, BANNER);
+  for (const v of result.variants) await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/banner.png`, result.banner!.bytes);
+  await signed("PUT", `/v1/submissions/${id}/action/out/filelist.txt`, bytes(result.filelist));
+  const verdict = JSON.stringify({
+    ok: true,
+    issues: [{ level: "warning", code: "HAS_CODE_IPS", message: "<b>code.ips</b> змінює код" }],
+    stats: result.stats,
+    tree: result.tree,
+    variants: result.variants.map(({ tid, size, sha256 }) => ({ tid, size, sha256 })),
+    icon: { size: result.icon!.size, sha256: result.icon!.sha256 },
+    banner: { size: result.banner!.size, sha256: result.banner!.sha256 },
+  });
+  expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
+  return id;
+}
+
+async function tap(data: string, from = 4242, secret = "test-webhook") {
+  const update = { callback_query: { id: "q1", from: { id: from }, data, message: { message_id: 7, chat: { id: 4242 } } } };
+  const ctx = createExecutionContext();
+  const request = new Request(`${BASE}/v1/tg/webhook`, { method: "POST", body: JSON.stringify(update), headers: { "X-Telegram-Bot-Api-Secret-Token": secret } });
+  const response = await handleTelegram(request, env, out);
+  await waitOnExecutionContext(ctx);
+  return response!;
+}
+
+describe("moderation", () => {
+  it("sends the moderator the pictures, the summary with buttons, the tree and the file list", async () => {
+    const id = await reviewed();
+    expect(tg.map((c) => c.method)).toEqual(["sendMediaGroup", "sendMessage", "sendMessage", "sendDocument"]);
+    const text = (tg[1].body as { text: string }).text;
+    expect(text).toContain(`#${id}`);
+    expect(text).toContain("гра v1.1.0");
+    expect(text).toContain("&lt;b&gt;code.ips&lt;/b&gt;"); // the form's and the checker's text never becomes markup
+    expect(text).toMatch(/\/v1\/mod\/[0-9a-f]{16}\/0004000000053F00\.zip\?e=\d+&s=[0-9a-f]{64}/);
+    expect(JSON.stringify((tg[1].body as { reply_markup: unknown }).reply_markup)).toContain(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT notified_at FROM submissions WHERE id = ?").bind(id).first<{ notified_at: string }>();
+    expect(row?.notified_at).toBeTruthy();
+  });
+
+  it("serves the moderator's zip only by an unexpired, signed link", async () => {
+    await reviewed();
+    const link = new URL(/href="([^"]+)"/.exec((tg[1].body as { text: string }).text)![1].replace(/&amp;/g, "&"));
+    const ok = await handleTelegram(new Request(BASE + link.pathname + link.search), env, out);
+    expect(ok?.status).toBe(200);
+    const forged = await handleTelegram(new Request(`${BASE}${link.pathname}?e=${link.searchParams.get("e")}&s=${"0".repeat(64)}`), env, out);
+    expect(forged?.status).toBe(403);
+  });
+
+  it("ignores taps from anyone but the moderator and requests without the secret", async () => {
+    const id = await reviewed();
+    expect((await tap(`pub:${id}`, 1)).status).toBe(200);
+    expect((await tap(`pub:${id}`, 4242, "wrong")).status).toBe(401);
+    expect((await status(id))?.status).toBe("review");
+  });
+
+  it("publishes into the catalog with one tap", async () => {
+    const id = await reviewed();
+    const row = await env.DB.prepare("SELECT slug, token_hash FROM submissions WHERE id = ?").bind(id).first<{ slug: string; token_hash: string }>();
+    expect((await tap(`pub:${id}`)).status).toBe(200);
+
+    expect((await status(id))?.status).toBe("published");
+    const t = await env.DB.prepare("SELECT published, version, owner_token_hash, icon_sha256 FROM translations WHERE slug = ?").bind(row!.slug).first();
+    expect(t).toMatchObject({ published: 1, version: "1.0.0", owner_token_hash: row!.token_hash });
+    const v = await env.DB.prepare("SELECT region, title_id, game_version, file_key FROM variants WHERE slug = ?").bind(row!.slug).first();
+    expect(v).toEqual({ region: "EUR", title_id: TID, game_version: 1040, file_key: `${row!.slug}/patch/1.0.0/eur.zip` });
+    expect(await env.FILES.head(`${row!.slug}/patch/1.0.0/eur.zip`)).not.toBeNull();
+    expect(await env.FILES.head(`${row!.slug}/icon.png`)).not.toBeNull();
+    expect(await env.FILES.head(outKey(id, `${TID}.zip`))).toBeNull(); // incoming/ cleaned
+    expect(mails.at(-1)).toContain("опубліковано");
+
+    const catalog = await SELF.fetch(`${BASE}/v1/catalog`);
+    expect(await catalog.text()).toContain(row!.slug);
+
+    tg.length = 0;
+    await tap(`pub:${id}`); // a second tap changes nothing
+    expect(tg.at(-1)).toMatchObject({ method: "answerCallbackQuery" });
+  });
+
+  it("asks for a reason, then rejects", async () => {
+    const id = await reviewed();
+    await tap(`rej:${id}`);
+    expect(JSON.stringify(tg.find((c) => c.method === "editMessageReplyMarkup")?.body)).toContain(`rej:${id}:piracy`);
+    expect((await status(id))?.status).toBe("review");
+
+    await tap(`rej:${id}:piracy`);
+    const row = await env.DB.prepare("SELECT status, reject_reason FROM submissions WHERE id = ?").bind(id).first<{ status: string; reject_reason: string }>();
+    expect(row?.status).toBe("rejected");
+    expect(row?.reject_reason).toContain("файли гри");
+    expect(await env.FILES.head(incomingKey(id, "patch"))).toBeNull();
+    expect(mails.at(-1)).toContain("відхилено");
+  });
+
+  it("names two games of one region apart in the catalog", () => {
+    expect(variantKeys("g", "1.0", [{ tid: "A", region: "EUR" }, { tid: "B", region: "EUR" }, { tid: "C", region: "USA" }] as never)).toEqual([
+      "g/patch/1.0/eur.zip",
+      "g/patch/1.0/eurb.zip",
+      "g/patch/1.0/usa.zip",
+    ]);
+  });
+});
+
+describe("updates by the owner's token", () => {
+  async function published() {
+    const id = await reviewed();
+    await tap(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>();
+    return { slug: row!.slug, token: lastToken };
+  }
+
+  it("refuses an update without the right token, or of the same version", async () => {
+    const { slug } = await published();
+    await expect(validating({ kind: "update", slug, owner_token: `uah_${"A".repeat(32)}` }, "1.1.0")).rejects.toThrow("BAD_OWNER_TOKEN");
+    await expect(validating({ kind: "update", slug: "no-such-game", owner_token: lastToken }, "1.1.0")).rejects.toThrow("NO_TRANSLATION");
+  });
+
+  it("refuses the version already in the catalog", async () => {
+    const { slug, token } = await published();
+    await expect(validating({ kind: "update", slug, owner_token: token }, "1.0.0")).rejects.toThrow("SAME_VERSION");
+  });
+
+  it("refuses translations added by hand: they have no owner", async () => {
+    const { slug, token } = await published();
+    await env.DB.prepare("UPDATE translations SET owner_token_hash = NULL WHERE slug = ?").bind(slug).run();
+    await expect(validating({ kind: "update", slug, owner_token: token }, "1.1.0")).rejects.toThrow("NO_OWNER");
+  });
+
+  it("publishes the new version over the old one and removes the old zip", async () => {
+    const { slug, token } = await published();
+    const before = await env.DB.prepare("SELECT id FROM variants WHERE slug = ?").bind(slug).first<{ id: number }>();
+    await env.DB.prepare("UPDATE variants SET product_code = 'CTR-P-AT3P' WHERE slug = ?").bind(slug).run();
+
+    tg.length = 0;
+    const id = await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0");
+    expect((tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text).toContain("🔄 Оновлення");
+    await tap(`pub:${id}`);
+
+    expect((await status(id))?.status).toBe("published");
+    const t = await env.DB.prepare("SELECT version, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string }>();
+    expect(t?.version).toBe("1.1.0");
+    const variants = (await env.DB.prepare("SELECT id, file_key, product_code FROM variants WHERE slug = ?").bind(slug).all()).results;
+    // The same row, so what was set by hand stays.
+    expect(variants).toEqual([{ id: before!.id, file_key: `${slug}/patch/1.1.0/eur.zip`, product_code: "CTR-P-AT3P" }]);
+    expect(await env.FILES.head(`${slug}/patch/1.1.0/eur.zip`)).not.toBeNull();
+    expect(await env.FILES.head(`${slug}/patch/1.0.0/eur.zip`)).toBeNull();
+    expect(mails.at(-1)).toContain("оновлено");
+  });
+
+  it("finds the owner's token in the cookie when none is typed", async () => {
+    const { slug, token } = await published();
+    const id = await validating({ kind: "update", slug }, "1.2.0").catch((e: Error) => e.message);
+    expect(id).toBe("BAD_OWNER_TOKEN"); // no cookie in this request
+    const cookie = `hub_subs=0123456789abcdef.${token}`;
+    const response = await call("/v1/submissions", {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: JSON.stringify({ kind: "update", slug, turnstile: "t", agree: true, email: "a@example.com",
+        meta: { title: "Game", version: "1.2.0", authors: "Хтось", description: "Перекладено всю гру повністю." },
+        variants: [{ tid: TID, region: "EUR" }],
+        files: { patch: { size: 10, sha256: "0".repeat(64) }, icon: { size: 10, sha256: "0".repeat(64) }, banner: { size: 10, sha256: "0".repeat(64) } } }),
+    });
+    expect(response.status).toBe(201);
+  });
+});

@@ -1,0 +1,172 @@
+// The moderator's decision on a checked submission (src/telegram.ts calls these).
+// Publishing copies what the GitHub Action built in incoming/<id>/out/ to the keys the catalog
+// uses (docs/FILLING.md) and adds the rows; the catalog signs itself, the app needs no change.
+
+import { outKey } from "./action";
+import type { Outbound } from "./outbound";
+import type { SubmissionMeta, SubmissionVariant } from "./submission-form";
+import { removeIncoming, type Report, type SubmissionRow } from "./submissions";
+
+export const REJECT_REASONS = {
+  piracy: "В архіві файли гри, а не лише змінені ресурси, або це чужий переклад без дозволу автора.",
+  broken: "Під час перевірки переклад не запустився або зламав гру.",
+  duplicate: "Цей переклад уже є в каталозі або чекає на розгляд.",
+  other: "Модератор відхилив заявку. Напишіть мені, щоб дізнатися подробиці.",
+} as const;
+export type RejectReason = keyof typeof REJECT_REASONS;
+
+export type Decision = { ok: true; slug: string } | { ok: false; message: string };
+
+// The catalog's file key for each game: <slug>/patch/<version>/<region>.zip, a letter added when
+// two games share a region (files.ts allows [a-z]+ there).
+export function variantKeys(slug: string, version: string, variants: SubmissionVariant[]): string[] {
+  const used = new Map<string, number>();
+  return variants.map((v) => {
+    const n = used.get(v.region) ?? 0;
+    used.set(v.region, n + 1);
+    const name = v.region.toLowerCase() + (n === 0 ? "" : String.fromCharCode(97 + n));
+    return `${slug}/patch/${version}/${name}.zip`;
+  });
+}
+
+export async function publishSubmission(env: Env, out: Outbound, row: SubmissionRow, origin: string): Promise<Decision> {
+  if (row.status !== "review") return { ok: false, message: `Заявка вже в статусі ${row.status}.` };
+  const report = JSON.parse(row.report_json ?? "{}") as Report;
+  if (!report.outputs) return { ok: false, message: "Немає результатів перевірки." };
+  const existing = await env.DB.prepare("SELECT owner_token_hash FROM translations WHERE slug = ?")
+    .bind(row.slug)
+    .first<{ owner_token_hash: string | null }>();
+  if (row.kind === "new" && existing) return { ok: false, message: `Переклад ${row.slug} уже є в каталозі.` };
+  // An update was sent with the owner's token; the moderator acts on the translation as it is now.
+  if (row.kind === "update" && existing?.owner_token_hash !== row.token_hash) {
+    return { ok: false, message: `Переклад ${row.slug} зник або змінив власника.` };
+  }
+  const old =
+    row.kind === "update"
+      ? (await env.DB.prepare("SELECT id, title_id, file_key FROM variants WHERE slug = ?").bind(row.slug).all<{ id: number; title_id: string; file_key: string }>()).results
+      : [];
+
+  const meta = JSON.parse(row.meta_json) as SubmissionMeta;
+  const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
+  const keys = variantKeys(row.slug, meta.version, variants);
+  const built = new Map(report.outputs.variants.map((v) => [v.tid, v]));
+
+  const copies = [
+    ...variants.map((v, i) => ({ from: outKey(row.id, `${v.tid}.zip`), to: keys[i], file: built.get(v.tid)!, type: "application/zip" })),
+    { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
+    { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
+  ];
+  for (const c of copies) {
+    if (!c.file) return { ok: false, message: `Немає ${c.from}.` };
+    if (!(await copy(env.FILES, c.from, c.to, c.file.sha256, c.type))) return { ok: false, message: `Не вдалося скопіювати ${c.from}.` };
+  }
+
+  const translation =
+    row.kind === "update"
+      ? env.DB.prepare(
+          `UPDATE translations SET title = ?, version = ?, released_at = ?, description = ?, changelog = ?, authors = ?,
+                  authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = ?, icon_sha256 = ?, published = 1,
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           WHERE slug = ?`,
+        ).bind(
+          meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog, meta.authors,
+          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, row.slug,
+        )
+      : null;
+  // A game already in the catalog keeps its row, so what was set by hand (product code, QR, a
+  // fallback) stays; games the update no longer has go.
+  const byTid = new Map(old.map((v) => [v.title_id, v]));
+  const variantRows = variants.map((v, i) => {
+    const file = built.get(v.tid)!;
+    const same = byTid.get(v.tid);
+    return same
+      ? env.DB.prepare("UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ? WHERE id = ?").bind(
+          v.region, v.game_version ?? 0, keys[i], file.size, file.sha256, same.id,
+        )
+      : env.DB.prepare(
+          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? 0, keys[i], file.size, file.sha256);
+  });
+  const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
+
+  await env.DB.batch([
+    translation ?? env.DB.prepare(
+      `INSERT INTO translations (slug, title, kind, version, released_at, description, changelog, authors, authors_url,
+                                 text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_token_hash)
+       VALUES (?, ?, 'patch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    ).bind(
+      row.slug, meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog,
+      meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
+      report.outputs.banner.sha256, report.outputs.icon.sha256, row.token_hash,
+    ),
+    ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),
+    ...variantRows,
+    env.DB.prepare(
+      `UPDATE submissions SET status = 'published', email = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE id = ?`,
+    ).bind(row.id),
+    // Until the next hourly measure, count what moved into the catalog.
+    env.DB.prepare("UPDATE storage_usage SET bytes = bytes + ? WHERE id = 1").bind(
+      copies.reduce((n, c) => n + c.file.size, 0),
+    ),
+  ]);
+  await removeIncoming(env.FILES, row.id);
+  // The previous version's zips, now that the catalog no longer names them.
+  const stale = old.map((v) => v.file_key).filter((key) => !keys.includes(key));
+  if (stale.length > 0) await env.FILES.delete(stale);
+
+  if (row.email) {
+    await out.sendEmail(row.email, `«${meta.title}» ${row.kind === "update" ? "оновлено" : "опубліковано"} — UA HUB`, publishedLetter(row.id, `${origin}/3ds/t/${row.slug}`));
+  }
+  return { ok: true, slug: row.slug };
+}
+
+export async function rejectSubmission(env: Env, out: Outbound, row: SubmissionRow, reason: RejectReason, origin: string): Promise<Decision> {
+  if (row.status !== "review") return { ok: false, message: `Заявка вже в статусі ${row.status}.` };
+  await env.DB.prepare(
+    `UPDATE submissions SET status = 'rejected', reject_reason = ?, email = NULL,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'review'`,
+  ).bind(REJECT_REASONS[reason], row.id).run();
+  await removeIncoming(env.FILES, row.id);
+  if (row.email) {
+    await out.sendEmail(row.email, `Заявку #${row.id} відхилено — UA HUB`, rejectedLetter(row.id, REJECT_REASONS[reason], `${origin}/3ds/my`));
+  }
+  return { ok: true, slug: row.slug };
+}
+
+// R2 has no copy in the Workers binding: the bytes stream through, and R2 checks the sha256 again.
+async function copy(bucket: R2Bucket, from: string, to: string, sha256: string, contentType: string): Promise<boolean> {
+  const object = await bucket.get(from);
+  if (!object) return false;
+  const { readable, writable } = new FixedLengthStream(object.size);
+  const [, put] = await Promise.all([
+    object.body.pipeTo(writable),
+    bucket.put(to, readable, { sha256, httpMetadata: { contentType } }),
+  ]);
+  return put !== null;
+}
+
+function publishedLetter(id: string, link: string): string {
+  return [
+    `Ваш переклад (заявка #${id}) опубліковано в каталозі 3DS UA Hub. Дякуємо!`,
+    "",
+    `Сторінка перекладу: ${link}`,
+    "",
+    "У застосунку він з'явиться за кілька хвилин. Збережіть токен власника: з ним можна надсилати оновлення.",
+    "",
+    "UA HUB — українські переклади ігор",
+  ].join("\n");
+}
+
+function rejectedLetter(id: string, reason: string, link: string): string {
+  return [
+    `Заявку #${id} відхилено.`,
+    "",
+    `Причина: ${reason}`,
+    "",
+    `Подробиці — у «Моїх заявках»: ${link}`,
+    "Якщо не згодні або щось незрозуміло, просто відповідайте на цей лист.",
+    "",
+    "UA HUB — українські переклади ігор",
+  ].join("\n");
+}
