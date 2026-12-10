@@ -31,7 +31,7 @@
 		"UPLOADS_ENABLED": "true",
 		// Public half of the Turnstile widget. This one is Cloudflare's test key that always passes:
 		// replace it with the real widget's site key before deploying (docs/DEPLOY.md).
-		"TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+		"TURNSTILE_SITE_KEY": "0x4AAAAAAGo6nXo3uDyUT5RF",
 		// Sender of the status letters, verified in Brevo.
 		"EMAIL_FROM": "bolgar.maxym@gmail.com",
 		// Where the GitHub Action that checks submissions lives (.github/workflows/validate-submission.yml).
