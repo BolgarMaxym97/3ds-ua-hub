@@ -117,6 +117,18 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 Закрити прийом: `vars.UPLOADS_ENABLED` будь-що, крім `"true"`, і `wrangler deploy`. Форма
 закривається й сама, коли в R2 лишилося б менше 1 ГБ вільного місця з 10 ГБ.
 
+## API для партнерів
+
+Таблиці `partners` і `partner_usage`, маршрут `/v1/partner/*` (docs/PARTNER_API.md):
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0013_partners.sql ✅
+npx wrangler deploy                                      # ratelimit PARTNER_LIMIT і var PARTNER_DAILY_DOWNLOADS
+curl -s -o /dev/null -w '%{http_code}\n' https://3ds-ua-hub.<акаунт>.workers.dev/v1/partner/catalog   # очікуй 401
+```
+
+Токени видаються вручну: `node scripts/partner-token.mjs "<назва>"` друкує токен і команду для D1.
+
 ## Чому HTTP, а не HTTPS
 
 Вбудований TLS 3DS не може підключитися до workers.dev, це перевірено на 3ds-ua-stats. Тому

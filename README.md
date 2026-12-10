@@ -112,7 +112,7 @@ worker/   Cloudflare Worker: каталог з D1 (підписаний), фай
           заявки на переклади й модерація в Telegram
 skills/   скіл для перекладу 3DS-ігор з ШІ-агентом (сайт віддає його архівом)
 app/      застосунок 3DS (C, devkitARM, citro2d)
-docs/     UPLOAD.md — вимоги до заявок; FILLING.md — як додати переклад вручну; DEPLOY.md — розгортання Worker
+docs/     UPLOAD.md — вимоги до заявок; PARTNER_API.md — API для інших сайтів; FILLING.md — як додати переклад вручну; DEPLOY.md — розгортання Worker
 tools/    генерація іконки й банера
 ```
 

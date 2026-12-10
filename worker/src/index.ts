@@ -4,6 +4,7 @@ import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
 import { serveFile } from "./files";
 import { outbound } from "./outbound";
+import { handlePartner, sweepPartnerUsage } from "./partner";
 import { isPage, robots, servePage, sitemap } from "./seo";
 import { handleSubmissions, sweep } from "./submissions";
 import { handleTelegram } from "./telegram";
@@ -12,6 +13,7 @@ import { handleTelegram } from "./telegram";
 // GET|HEAD /v1/f/<key>  - a file from R2, with Range - files.ts
 // GET|HEAD /v1/fallback/<slug>/<TID> - a patch's game from the server its link names - fallback.ts
 // POST     /v1/event    - one stats report from the app; 204, the app does not read the answer
+// GET      /v1/partner/catalog, GET|HEAD /v1/partner/f/<key> - the same for other websites, by token - partner.ts
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
@@ -33,6 +35,10 @@ export default {
       return only(request, ["GET", "HEAD"]) ?? serveFallback(request, env.DB, fallback.slug, fallback.tid);
     }
     if (pathname === "/v1/event") return only(request, ["POST"]) ?? event(request, env);
+    if (pathname.startsWith("/v1/partner/")) {
+      const response = await handlePartner(request, env);
+      if (response) return response;
+    }
     if (pathname === "/v1/upload/status" || pathname.startsWith("/v1/submissions")) {
       const response = await handleSubmissions(request, env, ctx, outbound(env));
       if (response) return response;
@@ -48,9 +54,11 @@ export default {
     return new Response(null, { status: 404 });
   },
 
-  // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2.
+  // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2,
+  // forgets partners' usage older than 90 days.
   async scheduled(_controller, env): Promise<void> {
     await sweep(env, outbound(env));
+    await sweepPartnerUsage(env.DB);
   },
 } satisfies ExportedHandler<Env>;
 
