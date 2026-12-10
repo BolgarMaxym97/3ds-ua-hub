@@ -1,0 +1,261 @@
+import { env } from "cloudflare:workers";
+import { strFromU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { beforeEach, describe, expect, it } from "vitest";
+import { signRequest } from "../src/action-auth";
+import { checkGameShelf, handleImport } from "../src/gameshelf";
+import { metaOf, regionOf, repack, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
+import type { Outbound } from "../src/outbound";
+import { checkForm } from "../src/submission-form";
+
+const BASE = "https://hub.example";
+const TID = "0004000000183600";
+const SHA = "a".repeat(64);
+const bytes = (s: string) => new TextEncoder().encode(s);
+
+function item(id: number, overrides: Partial<GsFullItem> = {}): GsFullItem {
+  return {
+    id,
+    slug: `game-${id}`,
+    title: `Game ${id}`,
+    kind: "patch",
+    version: "v1.2",
+    revision: 500 + id,
+    description: "Опис гри простим текстом, досить довгий.",
+    notes: null,
+    changelog: null,
+    authors: "Max Bolhar",
+    authors_url: "https://gameshelf.com.ua/authors/maxbolhar/",
+    text: 100,
+    textures: 50,
+    page: null,
+    cover: { url: "https://gameshelf.com.ua/media/covers/x.webp", w: 600, h: 540 },
+    screenshots: [],
+    variants: [{ key: `${500 + id}-${TID.slice(0, 12)}${String(id).padStart(4, "0")}`, region: "EUR", tid: `${TID.slice(0, 12)}${String(id).padStart(4, "0")}`, product: null, game_version: null, kind: "patch", size: 10, sha256: SHA, root: "" }],
+    ...overrides,
+  };
+}
+
+function fake(catalog: () => Response) {
+  const dispatched: number[] = [];
+  const messages: string[] = [];
+  const asked: string[] = [];
+  const out: Outbound = {
+    verifyTurnstile: async () => false,
+    sendEmail: async () => {},
+    dispatchValidation: async () => "skipped",
+    dispatchImport: async (id) => {
+      dispatched.push(id);
+      return "ok";
+    },
+    gameshelf: async (path, headers = {}) => {
+      asked.push(`${path} ${headers["If-None-Match"] ?? ""}`.trim());
+      return path === "/catalog" ? catalog() : new Response(bytes("zip-bytes"), { headers: { "Content-Length": "9" } });
+    },
+    telegram: async (_method, body) => {
+      messages.push(String((body as { text?: string }).text ?? ""));
+      return true;
+    },
+  };
+  return { out, dispatched, messages, asked };
+}
+
+const catalogOf = (items: GsFullItem[], etag = '"e1"') => () => new Response(JSON.stringify({ v: 1, items }), { headers: { ETag: etag } });
+
+async function signed(method: string, path: string, body?: string, out = fake(catalogOf([])).out) {
+  const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes(body ?? "")))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const headers = await signRequest("test-hmac", method, path, sha);
+  return (await handleImport(new Request(BASE + path, { method, headers, body }), env, out))!;
+}
+
+const statusOf = async (id: number) =>
+  (await env.DB.prepare("SELECT status, note, attempts FROM gameshelf_items WHERE gs_id = ?").bind(id).first<{ status: string; note: string | null; attempts: number }>());
+
+beforeEach(async () => {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM gameshelf_items"),
+    env.DB.prepare("DELETE FROM gameshelf_state"),
+    env.DB.prepare("DELETE FROM submissions"),
+    env.DB.prepare("DELETE FROM variants"),
+    env.DB.prepare("DELETE FROM translations"),
+    env.DB.prepare("INSERT OR REPLACE INTO storage_usage (id, bytes, measured_at) VALUES (1, 0, '2026-12-09T00:00:00Z')"),
+  ]);
+  (env as { GAMESHELF_KEY?: string }).GAMESHELF_KEY = "gsh_test";
+});
+
+describe("the hourly check", () => {
+  it("queues new translations, skips what we have and CIAs, starts two an hour", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('game-2', 'Game 2', 'patch', '1.0', 1)"),
+      env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('other', 'Other', 'patch', '1.0', 1)"),
+      env.DB.prepare("INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256) VALUES ('other', 'EUR', ?, 'other/patch/1.0/eur.zip', 1, ?)").bind(`${TID.slice(0, 12)}0003`, SHA),
+    ]);
+    const f = fake(catalogOf([item(1), item(2), item(3), item(4, { kind: "cia" }), item(5), item(6)]));
+    await checkGameShelf(env, f.out);
+
+    expect((await statusOf(1))?.status).toBe("queued");
+    expect(await statusOf(2)).toMatchObject({ status: "skipped", note: "Уже в каталозі." }); // by title
+    expect(await statusOf(3)).toMatchObject({ status: "skipped", note: "Уже в каталозі." }); // by Title ID
+    expect((await statusOf(4))?.status).toBe("skipped");
+    expect(f.dispatched).toEqual([1, 5]);
+    expect((await statusOf(1))?.attempts).toBe(1);
+    expect((await statusOf(6))?.attempts).toBe(0);
+  });
+
+  it("asks with the ETag and does nothing on 304", async () => {
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    const f = fake(() => new Response(null, { status: 304 }));
+    await checkGameShelf(env, f.out);
+    expect(f.asked).toEqual(['/catalog "e1"']);
+    expect(f.dispatched).toEqual([]); // item 1 was started an hour ago at most
+  });
+
+  it("starts an unfinished import again after an hour, and gives up after three", async () => {
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    await env.DB.prepare("UPDATE gameshelf_items SET updated_at = '2026-01-01T00:00:00Z'").run();
+    const again = fake(() => new Response(null, { status: 304 }));
+    await checkGameShelf(env, again.out);
+    expect(again.dispatched).toEqual([1]);
+
+    await env.DB.prepare("UPDATE gameshelf_items SET attempts = 3, updated_at = '2026-01-01T00:00:00Z'").run();
+    const last = fake(() => new Response(null, { status: 304 }));
+    await checkGameShelf(env, last.out);
+    expect(last.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe("failed");
+    expect(last.messages[0]).toContain("Game Shelf #1");
+  });
+
+  it("does nothing without the key", async () => {
+    (env as { GAMESHELF_KEY?: string }).GAMESHELF_KEY = undefined;
+    const f = fake(catalogOf([item(1)]));
+    await checkGameShelf(env, f.out);
+    expect(f.asked).toEqual([]);
+  });
+});
+
+describe("the Action's side", () => {
+  beforeEach(async () => {
+    await checkGameShelf(env, fake(catalogOf([item(7)])).out);
+  });
+
+  it("refuses unsigned requests", async () => {
+    const response = await handleImport(new Request(`${BASE}/v1/import/gs/7`), env, fake(catalogOf([])).out);
+    expect(response!.status).toBe(401);
+  });
+
+  it("gives the item and only its own files", async () => {
+    expect(((await (await signed("GET", "/v1/import/gs/7")).json()) as GsFullItem).title).toBe("Game 7");
+    const key = item(7).variants[0].key;
+    const file = await signed("GET", `/v1/import/gs/7/file/${key}`);
+    expect(await file.text()).toBe("zip-bytes");
+    expect((await signed("GET", "/v1/import/gs/7/file/999-0004000000000000")).status).toBe(404);
+  });
+
+  it("makes a submission like the website's, without Turnstile or email", async () => {
+    const form = {
+      meta: metaOf(item(7)),
+      variants: variantsOf(item(7)),
+      files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } },
+      shots: [],
+      web: null,
+    };
+    const response = await signed("POST", "/v1/import/gs/7/submission", JSON.stringify(form));
+    expect(response.status).toBe(201);
+    const { id, token, slug } = (await response.json()) as { id: string; token: string; slug: string };
+    expect(token).toMatch(/^uah_/);
+    expect(slug).toBe("game-7");
+    const row = await env.DB.prepare("SELECT status, source, gs_id, email FROM submissions WHERE id = ?").bind(id).first();
+    expect(row).toEqual({ status: "reserved", source: "gameshelf", gs_id: 7, email: null });
+    expect(await statusOf(7)).toMatchObject({ status: "submitted" });
+    // done: the Action cannot use it again
+    expect((await signed("GET", "/v1/import/gs/7")).status).toBe(409);
+  });
+
+  it("fails and tells the moderator when the form is wrong or the game is taken", async () => {
+    await env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('game-7', 'Game 7', 'patch', '1.0', 1)").run();
+    const f = fake(catalogOf([]));
+    const form = { meta: metaOf(item(7)), variants: variantsOf(item(7)), files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } } };
+    const response = await signed("POST", "/v1/import/gs/7/submission", JSON.stringify(form), f.out);
+    expect(response.status).toBe(409);
+    expect((await statusOf(7))?.status).toBe("failed");
+    expect(f.messages[0]).toMatch(/Не пройшла перевірку: <b>Game 7<\/b> · Game Shelf #7/);
+  });
+
+  it("records an import that failed before the form", async () => {
+    const f = fake(catalogOf([]));
+    expect((await signed("POST", "/v1/import/gs/7/result", JSON.stringify({ error: "Немає обкладинки." }), f.out)).status).toBe(200);
+    expect(await statusOf(7)).toMatchObject({ status: "failed", note: "Немає обкладинки." });
+    expect(f.messages[0]).toContain("Немає обкладинки.");
+  });
+});
+
+describe("turning an item into the form", () => {
+  it("finds the region from the product code", () => {
+    expect(regionOf("USA", "CTR-P-AT3P")).toBe("USA");
+    expect(regionOf(null, "CTR-P-AT3P")).toBe("EUR");
+    expect(regionOf(null, "CTR-P-AREE")).toBe("USA");
+    expect(regionOf(null, "CTR-P-AREJ")).toBe("JPN");
+    expect(regionOf(null, null)).toBeNull();
+    expect(() => variantsOf(item(1, { variants: [{ ...item(1).variants[0], region: null }] }))).toThrow(/регіон/);
+  });
+
+  it("makes a version the form takes", () => {
+    expect(versionOf("v1.2")).toBe("1.2");
+    expect(versionOf("1.0.1")).toBe("1.0.1");
+    expect(versionOf("2")).toBe("2.0");
+    expect(versionOf("beta 2")).toBe("1.0");
+    expect(versionOf(null)).toBe("1.0");
+  });
+
+  it("passes the website's form rules", () => {
+    const { form, errors } = checkForm(
+      {
+        meta: metaOf(item(1, { description: "Коротко", notes: "Перекладено все: меню, діалоги, текстури." })),
+        variants: variantsOf(item(1)),
+        files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } },
+      },
+      { imported: true },
+    );
+    expect(errors).toEqual([]);
+    expect(form?.meta.description).toContain("Перекладено все");
+    expect(form?.email).toBeNull();
+  });
+
+  it("moves the files under each root into luma/titles/<TID>/ and leaves the rest", () => {
+    const a = zipSync({
+      "README.txt": bytes("hi"),
+      "Game/luma/titles/0004000000183600/romfs/a.bin": bytes("A"),
+      "Game/luma/titles/0004000000183600/../evil": bytes("x"),
+      "__MACOSX/Game/x": bytes("x"),
+    } as Zippable);
+    const b = zipSync({ "romfs/b.bin": bytes("B"), "code.ips": bytes("PATCHEOF"), "readme.md": bytes("no") } as Zippable);
+    const it = item(1, {
+      variants: [
+        { key: "1-A", region: "EUR", tid: "0004000000183600", product: null, game_version: null, kind: "patch", size: 1, sha256: SHA, root: "Game/luma/titles/0004000000183600/" },
+        { key: "2-B", region: "USA", tid: "0004000000183700", product: null, game_version: null, kind: "patch", size: 1, sha256: SHA, root: "" },
+      ],
+    });
+    const out = unzipSync(repack(it, new Map([["1-A", a], ["2-B", b]])));
+    expect(Object.keys(out).sort()).toEqual([
+      "luma/titles/0004000000183600/romfs/a.bin",
+      "luma/titles/0004000000183700/code.ips",
+      "luma/titles/0004000000183700/romfs/b.bin",
+    ]);
+    expect(strFromU8(out["luma/titles/0004000000183700/romfs/b.bin"])).toBe("B");
+  });
+
+  it("puts the translation's screenshots first and drops captions the app cannot draw", () => {
+    const shots = shotsOf(
+      item(1, {
+        screenshots: [
+          { url: "g1", w: 400, h: 240, caption: "Гра", of_translation: false },
+          { url: "t1", w: 400, h: 480, caption: "Меню ★", of_translation: true },
+          { url: "big", w: 1280, h: 720, caption: null, of_translation: true },
+        ],
+      }),
+    );
+    expect(shots).toEqual([
+      { url: "t1", w: 400, h: 480, caption: null },
+      { url: "g1", w: 400, h: 240, caption: "Гра" },
+    ]);
+  });
+});

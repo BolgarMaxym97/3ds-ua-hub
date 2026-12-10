@@ -3,6 +3,7 @@
 // notifyModerator - once the GitHub Action passed a submission: the banner and the icon, what the
 //                   form says, the warnings, download links for trying it in Azahar, the archive's
 //                   folders and filelist.txt; buttons ✅ / ❌ under it.
+// notifyFailure   - one line, no buttons: a submission (or a Game Shelf import) did not pass.
 // POST /v1/tg/webhook - the buttons. Only with setWebhook's secret_token, and only ADMIN_TG_ID's.
 // GET  /v1/mod/<id>/<name>?e=&s= - a built file for the moderator, by a link that expires.
 
@@ -29,7 +30,30 @@ export async function handleTelegram(request: Request, env: Env, out: Outbound):
   return null;
 }
 
-// --- the message
+// --- the messages
+
+export interface Failure {
+  title: string;
+  id: string | null; // the submission's; null when an import failed before it made one
+  gsId: number | null; // set for what came from Game Shelf
+  reason: string;
+}
+
+export function failureOf(row: SubmissionRow, reason: string): Failure {
+  const meta = JSON.parse(row.meta_json) as SubmissionMeta;
+  return { title: meta.title, id: row.id, gsId: row.source === "gameshelf" ? (row.gs_id ?? null) : null, reason };
+}
+
+export async function notifyFailure(env: Env, out: Outbound, f: Failure): Promise<void> {
+  if (!env.TG_BOT_TOKEN || !env.ADMIN_TG_ID) return;
+  const from = f.gsId !== null ? `Game Shelf #${f.gsId}` : "сайт";
+  await out.telegram("sendMessage", {
+    chat_id: env.ADMIN_TG_ID,
+    text: `⚠️ Не пройшла перевірку: <b>${escape(cut(f.title, 80))}</b>${f.id ? ` · #${f.id}` : ""} · ${from}\n${escape(cut(f.reason, 300))}`,
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+  });
+}
 
 export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRow, origin: string): Promise<boolean> {
   if (!env.TG_BOT_TOKEN || !env.ADMIN_TG_ID) return false;
@@ -99,6 +123,7 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     `${row.kind === "update" ? "🔄 Оновлення" : "🆕"} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
     `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
     `Каталог: <code>${row.slug}</code>`,
+    ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
     s ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
     "",

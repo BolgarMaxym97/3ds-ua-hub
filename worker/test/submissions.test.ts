@@ -29,13 +29,19 @@ async function sha(data: Uint8Array): Promise<string> {
 
 function fakeOutbound(turnstile = true) {
   const mails: { to: string; subject: string; text: string }[] = [];
+  const notices: string[] = [];
   const out: Outbound = {
     verifyTurnstile: async () => turnstile,
     sendEmail: async (to, subject, text) => void mails.push({ to, subject, text }),
     dispatchValidation: async () => "skipped",
-    telegram: async () => null,
+    dispatchImport: async () => "skipped",
+    gameshelf: async () => null,
+    telegram: async (_method, body) => {
+      notices.push(String((body as { text?: string }).text ?? ""));
+      return null;
+    },
   };
-  return { out, mails };
+  return { out, mails, notices };
 }
 
 let ip = 0;
@@ -173,8 +179,10 @@ describe("submissions", () => {
   it("fails an archive whose games differ from the form", async () => {
     const { body } = await start({ variants: [{ tid: "0004000000054000", region: "USA" }] });
     await uploadAll(body.id, body.token);
-    const response = await call(`/v1/submissions/${body.id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${body.token}` } });
+    const { out, notices } = fakeOutbound();
+    const response = await call(`/v1/submissions/${body.id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${body.token}` } }, out);
     expect(response.status).toBe(422);
+    expect(notices[0]).toMatch(new RegExp(`Не пройшла перевірку: <b>Super Mario 3D Land</b> · #${body.id} · сайт`));
     expect(JSON.stringify(await response.json())).toContain("TID_MISMATCH");
     expect(await env.FILES.head(incomingKey(body.id, "patch"))).toBeNull();
   });
@@ -196,9 +204,11 @@ describe("submissions", () => {
     const { body } = await start();
     await env.FILES.put(incomingKey(body.id, "icon"), ICON);
     await env.DB.prepare("UPDATE submissions SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?").bind(body.id).run();
-    await sweep(env, fakeOutbound().out);
+    const { out, notices } = fakeOutbound();
+    await sweep(env, out);
     const row = await env.DB.prepare("SELECT status, email FROM submissions WHERE id = ?").bind(body.id).first();
     expect(row).toEqual({ status: "expired", email: null });
+    expect(notices).toEqual([]); // the person did not finish: nothing to tell
     expect(await env.FILES.head(incomingKey(body.id, "icon"))).toBeNull();
   });
 });

@@ -1,0 +1,52 @@
+# Import of one Game Shelf translation. The Worker's hourly Cron starts it (repository_dispatch
+# from worker/src/gameshelf.ts) for a translation we do not have yet; the job makes the upload
+# form's files from it and sends them like the website does, so validate-submission.yml checks
+# them next. See worker/scripts/import-gameshelf.ts. Nothing from the archives is ever run.
+name: Import from Game Shelf
+
+on:
+  repository_dispatch:
+    types: [import-gameshelf]
+
+# The job reads the repository only for the script's code; it needs no GitHub permissions.
+permissions: {}
+
+concurrency:
+  group: gameshelf-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: worker
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      # sharp needs no install scripts: its binaries come as the @img/* packages.
+      - name: Install
+        working-directory: worker
+        run: npm ci --ignore-scripts
+
+      # Built inside worker/ so the bundle finds sharp in worker/node_modules.
+      - name: Build the importer
+        working-directory: worker
+        run: npx esbuild scripts/import-gameshelf.ts --bundle --platform=node --format=esm --external:sharp --outfile=.wrangler/import.mjs
+
+      - name: Import
+        # The id goes through the environment, never into the script text; the script refuses
+        # anything but digits. HUB_URL is a repository variable, not taken from the event.
+        working-directory: worker
+        env:
+          GS_ID: ${{ github.event.client_payload.gs_id }}
+          HUB_URL: ${{ vars.HUB_URL }}
+          VERDICT_HMAC: ${{ secrets.VERDICT_HMAC }}
+        run: node .wrangler/import.mjs

@@ -18,7 +18,7 @@ import {
 import { checkWebImage, IMAGES, WEB_IMAGE } from "./validate/content";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
-import { notifyModerator } from "./telegram";
+import { failureOf, notifyFailure, notifyModerator } from "./telegram";
 import type { Outbound } from "./outbound";
 import { checkImage } from "./validate/content";
 import { checkStructure, type Issue } from "./validate/rules";
@@ -78,6 +78,8 @@ interface Row {
   updated_at: string;
   expires_at: string | null;
   notified_at?: string | null;
+  source?: "gameshelf" | null; // migrations/0014: null - the website
+  gs_id?: number | null;
 }
 
 export interface Report {
@@ -173,16 +175,9 @@ async function submissionTarget(
   raw: Record<string, unknown>,
   form: SubmissionForm,
 ): Promise<{ kind: "new" | "update"; slug: string; token: string } | Response> {
-  const pending = (slug: string) =>
-    env.DB.prepare("SELECT 1 FROM submissions WHERE slug = ? AND status IN ('reserved', 'validating', 'review')").bind(slug).first();
-
   if (raw.kind !== "update") {
     const slug = slugFor(form.meta);
-    if (await env.DB.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(slug).first()) {
-      return fail(409, "SLUG_TAKEN", "Переклад цієї гри вже є в каталозі. Якщо він ваш, виберіть «Оновлення мого перекладу»; якщо ні — напишіть мені.");
-    }
-    if (await pending(slug)) return fail(409, "SLUG_PENDING", "Заявка на цю гру вже чекає на перевірку. Напишіть мені, якщо це не ваша.");
-    return { kind: "new", slug, token: `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}` };
+    return (await newSlugProblem(env.DB, slug)) ?? { kind: "new", slug, token: newOwnerToken() };
   }
 
   const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
@@ -206,27 +201,49 @@ async function submissionTarget(
     return fail(403, "BAD_OWNER_TOKEN", typed ? "Токен власника не підходить до цього перекладу." : "Вкажіть токен власника: його показали після першої заявки.");
   }
   if (form.meta.version === existing.version) return fail(409, "SAME_VERSION", `Версія ${existing.version} уже в каталозі. Вкажіть нову версію.`);
-  if (await pending(slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
+  if (await pending(env.DB, slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
   return { kind: "update", slug, token };
 }
 
-async function insert(db: D1Database, s: { id: string; kind: "new" | "update"; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string }): Promise<void> {
+function pending(db: D1Database, slug: string) {
+  return db.prepare("SELECT 1 FROM submissions WHERE slug = ? AND status IN ('reserved', 'validating', 'review')").bind(slug).first();
+}
+
+// Why a new translation cannot take this key, or null when it can.
+export async function newSlugProblem(db: D1Database, slug: string): Promise<Response | null> {
+  if (await db.prepare("SELECT 1 FROM translations WHERE slug = ?").bind(slug).first()) {
+    return fail(409, "SLUG_TAKEN", "Переклад цієї гри вже є в каталозі. Якщо він ваш, виберіть «Оновлення мого перекладу»; якщо ні — напишіть мені.");
+  }
+  if (await pending(db, slug)) return fail(409, "SLUG_PENDING", "Заявка на цю гру вже чекає на перевірку. Напишіть мені, якщо це не ваша.");
+  return null;
+}
+
+export function newOwnerToken(): string {
+  return `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
+}
+
+export async function insert(
+  db: D1Database,
+  s: { id: string; kind: "new" | "update"; slug: string; form: SubmissionForm; tokenHash: string; ipHash: string; gsId?: number },
+): Promise<void> {
   const { form } = s;
   await db
     .prepare(
       `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256,
-                                banner_size, banner_sha256, shots_json, shots_size, web_size, web_sha256, token_hash, email, ip_hash, expires_at)
-       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                banner_size, banner_sha256, shots_json, shots_size, web_size, web_sha256, token_hash, email, ip_hash, expires_at,
+                                source, gs_id)
+       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       s.id, s.kind, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
       form.files.patch.size, form.files.patch.sha256, form.files.icon.size, form.files.icon.sha256,
       form.files.banner.size, form.files.banner.sha256, JSON.stringify(form.shots), shotsSize(form.shots), form.web?.size ?? null, form.web?.sha256 ?? null, s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
+      s.gsId === undefined ? null : "gameshelf", s.gsId ?? null,
     )
     .run();
 }
 
-function shotsSize(shots: DeclaredShot[]): number {
+export function shotsSize(shots: DeclaredShot[]): number {
   return shots.reduce((n, s) => n + s.size, 0);
 }
 
@@ -271,6 +288,7 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
     ).bind(JSON.stringify(report), id).run();
     ctx.waitUntil(removeIncoming(env.FILES, id));
+    ctx.waitUntil(notifyFailure(env, out, failureOf(row, report.issues.find((i) => i.level === "error")!.message)));
     return json({ error: "CHECK_FAILED", message: "Архів не пройшов перевірку.", issues: report.issues }, 422);
   }
 
@@ -286,6 +304,7 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
     ).bind("Не вдалося запустити автоматичну перевірку. Напишіть мені.", id).run();
     ctx.waitUntil(removeIncoming(env.FILES, id));
+    ctx.waitUntil(notifyFailure(env, out, failureOf(row, "GitHub Action не запустився.")));
     return fail(503, "CHECK_UNAVAILABLE", "Не вдалося запустити перевірку. Спробуйте пізніше або напишіть мені.");
   }
 
@@ -399,8 +418,8 @@ export type SubmissionRow = Row;
 export async function sweep(env: Env, out: Outbound): Promise<void> {
   const now = isoIn(0);
   const { results } = await env.DB.prepare(
-    "SELECT id, status FROM submissions WHERE status IN ('reserved', 'validating') AND expires_at < ?",
-  ).bind(now).all<{ id: string; status: string }>();
+    "SELECT * FROM submissions WHERE status IN ('reserved', 'validating') AND expires_at < ?",
+  ).bind(now).all<Row>();
   if (results.length > 0) {
     await env.DB.batch(
       results.map((r) =>
@@ -416,6 +435,10 @@ export async function sweep(env: Env, out: Outbound): Promise<void> {
       ),
     );
     for (const r of results) await removeIncoming(env.FILES, r.id);
+    // Files a person never sent are not worth a message (they did not finish); an import's are.
+    for (const r of results.filter((r) => r.status === "validating" || r.source === "gameshelf")) {
+      await notifyFailure(env, out, failureOf(r, r.status === "validating" ? "Автоматична перевірка не відповіла за 30 хвилин." : "Імпорт не довантажив файли."));
+    }
   }
   // Checked, but the moderator never got the message (Telegram was down, or no bot yet).
   const { results: unsent } = await env.DB.prepare(
@@ -471,13 +494,13 @@ function cookieHeader(request: Request, entries: { id: string; token: string }[]
 
 // --- small helpers
 
-const CLOSED_MESSAGES = {
+export const CLOSED_MESSAGES = {
   disabled: "Прийом перекладів тимчасово вимкнено. Напишіть мені — додам вручну.",
   full: "У сховищі закінчується місце. Напишіть мені — додам переклад вручну.",
   busy: "Зараз на перевірці багато заявок. Спробуйте за кілька годин або напишіть мені.",
 } as const;
 
-function slugFor(meta: SubmissionMeta): string {
+export function slugFor(meta: SubmissionMeta): string {
   return slugify(meta.title);
 }
 
@@ -523,7 +546,7 @@ function acceptedLetter(id: string, link: string): string {
   ].join("\n");
 }
 
-function randomHex(bytes: number): string {
+export function randomHex(bytes: number): string {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 

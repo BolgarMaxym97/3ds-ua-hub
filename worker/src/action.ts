@@ -9,7 +9,7 @@
 
 import { verifyRequest } from "./action-auth";
 import type { Outbound } from "./outbound";
-import { notifyModerator } from "./telegram";
+import { failureOf, notifyFailure, notifyModerator } from "./telegram";
 import { MAX_PATCH_BYTES, MAX_SHOTS, PART_LIMITS, PARTS, type SubmissionVariant, type UploadPart } from "./submission-form";
 import { declaredShots, fail, incomingKey, json, notAllowed, removeIncoming, type Report, type SubmissionRow } from "./submissions";
 import { IMAGES, WEB_IMAGE } from "./validate/content";
@@ -111,6 +111,8 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'validating'`,
   ).bind(JSON.stringify(report), row.id).run();
   ctx.waitUntil(removeIncoming(env.FILES, row.id));
+  const first = verdict.issues.find((i) => i.level === "error")?.message ?? "Перевірка не пройшла.";
+  ctx.waitUntil(notifyFailure(env, out, failureOf(row, first)));
   if (row.email) {
     const link = `${new URL(request.url).origin}/3ds/my`;
     ctx.waitUntil(out.sendEmail(row.email, `Заявка #${row.id} не пройшла перевірку — UA HUB`, failedLetter(row.id, link)));

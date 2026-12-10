@@ -1,5 +1,5 @@
 // The services a submission talks to: Turnstile (is it a person?), Brevo (status letters), GitHub
-// (starts the full check) and the Telegram bot (the moderator).
+// (starts the full check, or an import), the Telegram bot (the moderator) and Game Shelf (src/gameshelf.ts).
 // src/submissions.ts takes them as arguments, so the tests replace both without the network.
 
 export interface Outbound {
@@ -7,6 +7,10 @@ export interface Outbound {
   sendEmail(to: string, subject: string, text: string): Promise<void>;
   // Starts the GitHub Action on a submission; "skipped" without a token (local dev).
   dispatchValidation(id: string): Promise<"ok" | "skipped" | "failed">;
+  // Starts the GitHub Action that makes a submission from a Game Shelf translation.
+  dispatchImport(gsId: number): Promise<"ok" | "skipped" | "failed">;
+  // GET from Game Shelf's hub API with the key (GAMESHELF_KEY); null without a key.
+  gameshelf(path: string, headers?: Record<string, string>): Promise<Response | null>;
   // One Bot API call; null without a token (local dev) or when Telegram says no.
   telegram(method: string, body: Record<string, unknown> | FormData): Promise<unknown>;
 }
@@ -45,21 +49,12 @@ export function outbound(env: Env): Outbound {
       if (!response.ok) console.error(`brevo ${response.status}`); // the status code only: no address in the log
     },
 
-    async dispatchValidation(id) {
-      if (!env.GH_DISPATCH_TOKEN) return "skipped";
-      const response = await fetch(`${GITHUB}/repos/${env.GITHUB_REPO}/dispatches`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "3ds-ua-hub-worker",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ event_type: "validate-submission", client_payload: { id } }),
-      });
-      if (response.status !== 204) console.error(`github dispatch ${response.status}`);
-      return response.status === 204 ? "ok" : "failed";
+    dispatchValidation: (id) => dispatch(env, "validate-submission", { id }),
+    dispatchImport: (gsId) => dispatch(env, "import-gameshelf", { gs_id: gsId }),
+
+    async gameshelf(path, headers = {}) {
+      if (!env.GAMESHELF_KEY) return null;
+      return fetch(env.GAMESHELF_URL + path, { headers: { ...headers, Authorization: `Bearer ${env.GAMESHELF_KEY}`, "User-Agent": "3ds-ua-hub-worker" } });
     },
 
     async telegram(method, body) {
@@ -78,4 +73,21 @@ export function outbound(env: Env): Outbound {
       return result.result ?? true;
     },
   };
+}
+
+async function dispatch(env: Env, event: string, payload: Record<string, unknown>): Promise<"ok" | "skipped" | "failed"> {
+  if (!env.GH_DISPATCH_TOKEN) return "skipped";
+  const response = await fetch(`${GITHUB}/repos/${env.GITHUB_REPO}/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.GH_DISPATCH_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "3ds-ua-hub-worker",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ event_type: event, client_payload: payload }),
+  });
+  if (response.status !== 204) console.error(`github dispatch ${event} ${response.status}`);
+  return response.status === 204 ? "ok" : "failed";
 }

@@ -70,7 +70,7 @@ export interface DeclaredShot extends DeclaredFile {
 
 export interface SubmissionForm {
   meta: SubmissionMeta;
-  email: string;
+  email: string | null; // null: imported (src/gameshelf.ts), nobody to write to
   variants: SubmissionVariant[];
   files: { patch: DeclaredFile; icon: DeclaredFile; banner: DeclaredFile };
   shots: DeclaredShot[]; // optional; in the order the app shows them
@@ -151,7 +151,8 @@ function percent(value: unknown): number | null | undefined {
 }
 
 // Cleans what came in and lists what is wrong with it; `form` is only set when nothing is.
-export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: FieldError[] } {
+// `imported`: made by the Game Shelf import, which has no email and no one to tick «agree».
+export function checkForm(raw: unknown, { imported = false } = {}): { form: SubmissionForm | null; errors: FieldError[] } {
   const errors: FieldError[] = [];
   const add = (field: string, message: string) => errors.push({ field, message });
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -181,8 +182,8 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
   if (textures === undefined) add("textures_pct", "Відсоток текстур — ціле число від 0 до 100.");
   else meta.textures_pct = textures;
 
-  const email = clean(body.email).toLowerCase();
-  if (email.length > 254 || !EMAIL.test(email)) add("email", "Вкажіть справжню адресу пошти.");
+  const email = imported ? null : clean(body.email).toLowerCase();
+  if (email !== null && (email.length > 254 || !EMAIL.test(email))) add("email", "Вкажіть справжню адресу пошти.");
 
   const variants: SubmissionVariant[] = [];
   const rawVariants = Array.isArray(body.variants) ? body.variants : [];
@@ -247,7 +248,7 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
     }
   }
 
-  if (body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
+  if (!imported && body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
   return { form: errors.length === 0 ? { meta, email, variants, files, shots, web } : null, errors };
 }
 

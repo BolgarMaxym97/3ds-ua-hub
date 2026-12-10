@@ -100,6 +100,8 @@ const out: Outbound = {
   verifyTurnstile: async () => true,
   sendEmail: async (_to, subject) => void mails.push(subject),
   dispatchValidation: async () => "ok",
+  dispatchImport: async () => "skipped",
+  gameshelf: async () => null,
   telegram: async (method, body) => {
     tg.push({ method, body });
     return { message_id: 1 };
@@ -224,6 +226,8 @@ describe("action routes", () => {
     expect(await env.FILES.head(incomingKey(id, "patch"))).toBeNull();
     expect(await env.FILES.head(outKey(id, "filelist.txt"))).toBeNull();
     expect(mails.at(-1)).toContain("не пройшла перевірку");
+    const notice = tg.find((m) => m.method === "sendMessage" && String((m.body as { text?: string }).text).includes(`#${id}`));
+    expect((notice?.body as { text: string }).text).toMatch(/Не пройшла перевірку.*· сайт\ncode\.ips зламаний/s);
   });
 
   it("accepts nothing once the submission left validating", async () => {

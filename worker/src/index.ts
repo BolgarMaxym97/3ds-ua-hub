@@ -3,6 +3,7 @@ import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
 import { serveFile } from "./files";
+import { checkGameShelf, handleImport } from "./gameshelf";
 import { outbound } from "./outbound";
 import { handlePartner, sweepPartnerUsage } from "./partner";
 import { isPage, robots, servePage, sitemap } from "./seo";
@@ -17,6 +18,7 @@ import { handleTelegram } from "./telegram";
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
+// /v1/import/gs/* - the GitHub Action importing a Game Shelf translation, signed - gameshelf.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
 // GET|HEAD /, /3ds, /3ds/* - the website's index.html with each page's title, description and text
 //          for search engines and link previews; GET /robots.txt, /sitemap.xml - seo.ts
@@ -43,6 +45,10 @@ export default {
       const response = await handleSubmissions(request, env, ctx, outbound(env));
       if (response) return response;
     }
+    if (pathname.startsWith("/v1/import/")) {
+      const response = await handleImport(request, env, outbound(env));
+      if (response) return response;
+    }
     if (pathname.startsWith("/v1/tg/") || pathname.startsWith("/v1/mod/")) {
       const response = await handleTelegram(request, env, outbound(env));
       if (response) return response;
@@ -55,10 +61,11 @@ export default {
   },
 
   // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2,
-  // forgets partners' usage older than 90 days.
+  // forgets partners' usage older than 90 days, imports new translations from Game Shelf.
   async scheduled(_controller, env): Promise<void> {
     await sweep(env, outbound(env));
     await sweepPartnerUsage(env.DB);
+    await checkGameShelf(env, outbound(env));
   },
 } satisfies ExportedHandler<Env>;
 

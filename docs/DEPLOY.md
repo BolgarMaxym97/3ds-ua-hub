@@ -129,6 +129,41 @@ curl -s -o /dev/null -w '%{http_code}\n' https://3ds-ua-hub.<акаунт>.worke
 
 Токени видаються вручну: `node scripts/partner-token.mjs "<назва>"` друкує токен і команду для D1.
 
+## Імпорт з Game Shelf
+
+Щогодинний Cron читає каталог хабу на Game Shelf (`GAMESHELF_URL`) і бере переклади, яких у нас
+ще немає (ні slug, ні Title ID). Не більше `GAMESHELF_PER_RUN` за годину він запускає Action
+`import-gameshelf.yml`. Той робить із перекладу звичайну заявку:
+- `patch.zip` з `luma/titles/<TID>/`;
+- іконку й банер з обкладинки;
+- скріни 400×480.
+
+Далі заявка йде як з сайту: `validate-submission.yml` → Telegram з ✅/❌. CIA й оновлення вже
+імпортованих перекладів не беруться. Невдачі приходять у Telegram одним рядком, і заявки з
+сайту теж.
+
+Ключ `gsh_…` створюється в кабінеті Game Shelf → «3DS Хаб» → «API хабу». Він живе лише в
+секретах Worker: файли Action бере через Worker (`/v1/import/gs/<id>/file/<key>`).
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0014_gameshelf.sql ✅
+npx wrangler secret put GAMESHELF_KEY                    # gsh_…; без нього імпорт вимкнений
+npx wrangler deploy                                      # vars GAMESHELF_URL, GAMESHELF_PER_RUN
+```
+
+Action використовує ті самі `HUB_URL` (variable) і `VERDICT_HMAC` (secret), що й перевірка, а
+запускає його той самий `GH_DISPATCH_TOKEN`.
+
+```bash
+# що прийшло з Game Shelf і що з ним сталося
+npx wrangler d1 execute 3ds-ua-hub --remote --command \
+  "SELECT gs_id, title, status, note, attempts, submission_id FROM gameshelf_items ORDER BY updated_at DESC LIMIT 20"
+# спробувати ще раз (наприклад, після виправлення на Game Shelf): наступний Cron прочитає
+# каталог заново й поставить переклад у чергу
+npx wrangler d1 execute 3ds-ua-hub --remote --command \
+  "DELETE FROM gameshelf_items WHERE gs_id = 231; UPDATE gameshelf_state SET etag = NULL"
+```
+
 ## Чому HTTP, а не HTTPS
 
 Вбудований TLS 3DS не може підключитися до workers.dev, це перевірено на 3ds-ua-stats. Тому

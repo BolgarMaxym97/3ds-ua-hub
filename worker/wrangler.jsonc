@@ -43,7 +43,11 @@
 		"SITE_URL": "https://3ds-ua-hub.bolgar-maxym.workers.dev",
 		// Files all partners together may take through /v1/partner/f/ in one UTC day (src/partner.ts);
 		// each partner has its own, smaller limit in the partners table.
-		"PARTNER_DAILY_DOWNLOADS": "5000"
+		"PARTNER_DAILY_DOWNLOADS": "5000",
+		// Game Shelf's hub API (src/gameshelf.ts): the hourly Cron imports new translations from it;
+		// without the GAMESHELF_KEY secret it does nothing. At most GAMESHELF_PER_RUN imports start per hour.
+		"GAMESHELF_URL": "https://gameshelf.com.ua/api/v1/hub3ds",
+		"GAMESHELF_PER_RUN": "2"
 	},
 	// Per IP and minute: starting a submission, and everything else under /v1/submissions.
 	// PARTNER_LIMIT: per partner token and minute, /v1/partner/*.

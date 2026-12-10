@@ -10,6 +10,7 @@ declare global {
     TG_BOT_TOKEN?: string; // the moderation bot, from @BotFather
     TG_WEBHOOK_SECRET?: string; // setWebhook's secret_token: Telegram sends it back with each update
     ADMIN_TG_ID?: string; // the moderator's numeric Telegram id: the only one whose buttons count
+    GAMESHELF_KEY?: string; // Game Shelf's hub key (gsh_...); without it the import is off
   }
 }
 
