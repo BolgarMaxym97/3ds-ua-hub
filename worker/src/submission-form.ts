@@ -50,11 +50,16 @@ export interface DeclaredFile {
   sha256: string;
 }
 
+export interface DeclaredShot extends DeclaredFile {
+  caption: string | null;
+}
+
 export interface SubmissionForm {
   meta: SubmissionMeta;
   email: string;
   variants: SubmissionVariant[];
   files: { patch: DeclaredFile; icon: DeclaredFile; banner: DeclaredFile };
+  shots: DeclaredShot[]; // optional; in the order the app shows them
 }
 
 export interface FieldError {
@@ -70,6 +75,31 @@ export const PART_LIMITS: Record<Part, number> = {
   icon: IMAGES.icon.maxBytes,
   banner: IMAGES.banner.maxBytes,
 };
+
+export const MAX_SHOTS = 6;
+export const SHOT_PARTS = ["shot1", "shot2", "shot3", "shot4", "shot5", "shot6"] as const;
+export type ShotPart = (typeof SHOT_PARTS)[number];
+// Every file a submission can upload: the three it must, and its screenshots.
+export type UploadPart = Part | ShotPart;
+
+export function isShot(part: UploadPart): part is ShotPart {
+  return part.startsWith("shot");
+}
+
+export function uploadLimit(part: UploadPart): number {
+  return isShot(part) ? IMAGES.shot.maxBytes : PART_LIMITS[part];
+}
+
+// A caption the app can draw: its font has Ukrainian and Latin letters, digits and common
+// punctuation, «», …, ʼ - and no button glyphs.
+const CAPTION = /^[A-Za-z0-9А-ЩЬЮЯҐЄІЇа-щьюяґєії ʼ'’.,:;!?()«»"…—–\-+%/№#&]*$/;
+export const MAX_CAPTION = 80;
+
+export function captionProblem(caption: string): string | null {
+  if (caption.length > MAX_CAPTION) return `підпис до ${MAX_CAPTION} символів.`;
+  if (!CAPTION.test(caption)) return "у підписі лише літери, цифри й звичайні розділові знаки — інших немає в шрифті застосунку.";
+  return null;
+}
 
 const APP_TID = /^00040000[0-9A-F]{8}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -170,8 +200,25 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
     }
   }
 
+  const shots: DeclaredShot[] = [];
+  const rawShots = Array.isArray(body.shots) ? body.shots : [];
+  if (rawShots.length > MAX_SHOTS) add("shots", `Не більше ${MAX_SHOTS} скріншотів.`);
+  rawShots.slice(0, MAX_SHOTS).forEach((s, i) => {
+    const f = (typeof s === "object" && s !== null ? s : {}) as Record<string, unknown>;
+    const caption = clean(f.caption);
+    if (typeof f.size !== "number" || !Number.isSafeInteger(f.size) || f.size <= 0 || f.size > IMAGES.shot.maxBytes) {
+      add("shots", `Скріншот ${i + 1}: розмір до ${formatLimit(IMAGES.shot.maxBytes)}.`);
+    } else if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) {
+      add("shots", `Скріншот ${i + 1}: немає контрольної суми.`);
+    } else if (captionProblem(caption)) {
+      add("shots", `Скріншот ${i + 1}: ${captionProblem(caption)}`);
+    } else {
+      shots.push({ size: f.size, sha256: f.sha256, caption: caption || null });
+    }
+  });
+
   if (body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
-  return { form: errors.length === 0 ? { meta, email, variants, files } : null, errors };
+  return { form: errors.length === 0 ? { meta, email, variants, files, shots } : null, errors };
 }
 
 export const PART_LABELS: Record<Part, string> = { patch: "Архів", icon: "Іконка", banner: "Банер" };

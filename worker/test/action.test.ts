@@ -125,8 +125,13 @@ async function signed(method: string, path: string, body?: Uint8Array | string, 
 // A submission as finalize leaves it: files in R2, waiting for the Action.
 let lastToken = "";
 
-async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
-  const files = { patch: PATCH, icon: ICON, banner: BANNER };
+interface Shot {
+  bytes: Uint8Array;
+  caption: string | null;
+}
+
+async function validating(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = []): Promise<string> {
+  const files: Record<string, Uint8Array> = { patch: PATCH, icon: ICON, banner: BANNER };
   const form = {
     turnstile: "t",
     agree: true,
@@ -134,8 +139,10 @@ async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"
     meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version, authors: "Хтось", description: "Перекладено всю гру повністю." },
     variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
     files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
+    shots: await Promise.all(shots.map(async (s) => ({ size: s.bytes.byteLength, sha256: await sha256(s.bytes), caption: s.caption }))),
     ...extra,
   };
+  shots.forEach((s, i) => (files[`shot${i + 1}`] = s.bytes));
   const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
   const created = (await response.json()) as { id: string; token: string; error?: string };
   if (response.status !== 201) throw new Error(created.error);
@@ -226,9 +233,10 @@ describe("action routes", () => {
 
 // --- moderation: the Action passes it, the bot shows it, a button decides
 
-async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
-  const id = await validating(extra, version);
-  const result = await deepCheck(PATCH, ICON, BANNER);
+async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = []): Promise<string> {
+  const id = await validating(extra, version, shots);
+  const result = await deepCheck(PATCH, ICON, BANNER, shots.map((s) => s.bytes));
+  for (const [i, s] of result.shots.entries()) await signed("PUT", `/v1/submissions/${id}/action/out/shot${i + 1}.png`, s.bytes);
   for (const v of result.variants) await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes);
   await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
   await signed("PUT", `/v1/submissions/${id}/action/out/banner.png`, result.banner!.bytes);
@@ -241,6 +249,7 @@ async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0"):
     variants: result.variants.map(({ tid, size, sha256 }) => ({ tid, size, sha256 })),
     icon: { size: result.icon!.size, sha256: result.icon!.sha256 },
     banner: { size: result.banner!.size, sha256: result.banner!.sha256 },
+    shots: result.shots.map(({ size, sha256 }) => ({ size, sha256 })),
   });
   expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
   return id;
@@ -400,5 +409,57 @@ describe("updates by the owner's token", () => {
         files: { patch: { size: 10, sha256: "0".repeat(64) }, icon: { size: 10, sha256: "0".repeat(64) }, banner: { size: 10, sha256: "0".repeat(64) } } }),
     });
     expect(response.status).toBe(201);
+  });
+});
+
+describe("screenshots", () => {
+  const SHOT = png(400, 480, [chunk("tEXt", bytes("Comment\0from Azahar"))]);
+  const shot = (caption: string | null = null) => ({ bytes: SHOT, caption });
+
+  it("refuses more than 6 screenshots or a caption the app cannot draw", async () => {
+    const { checkForm } = await import("../src/submission-form");
+    const base = { meta: {}, files: {}, shots: [{ size: 10, sha256: "0".repeat(64), caption: "Кнопка Ⓐ" }] };
+    expect(checkForm(base).errors.find((e) => e.field === "shots")?.message).toContain("шрифті");
+    const many = { ...base, shots: Array.from({ length: 7 }, () => ({ size: 10, sha256: "0".repeat(64), caption: null })) };
+    expect(checkForm(many).errors.find((e) => e.field === "shots")?.message).toContain("Не більше 6");
+  });
+
+  it("fails the quick check on a screenshot that is not 400×480", async () => {
+    await expect(validating({}, "1.0.0", [{ bytes: png(400, 240), caption: null }])).rejects.toThrow();
+  });
+
+  it("shows them to the moderator and publishes them with their captions", async () => {
+    const id = await reviewed({}, "1.0.0", [shot("Титульний екран: «НОВА ГРА»"), shot()]);
+    const album = tg.find((c) => c.method === "sendMediaGroup")!.body as FormData;
+    const media = JSON.parse(album.get("media") as string) as { media: string; caption?: string }[];
+    expect(media.map((m) => m.media)).toEqual(["attach://banner", "attach://icon", "attach://shot1", "attach://shot2"]);
+    expect(media[2].caption).toBe("Скріншот 1: Титульний екран: «НОВА ГРА»");
+
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const rows = (await env.DB.prepare("SELECT position, caption, sha256 FROM screenshots WHERE slug = ? ORDER BY position").bind(slug).all()).results;
+    expect(rows.map((r) => [r.position, r.caption])).toEqual([[1, "Титульний екран: «НОВА ГРА»"], [2, null]]);
+    const stored = await env.FILES.get(`${slug}/shots/1.png`);
+    const cleaned = new Uint8Array(await stored!.arrayBuffer());
+    expect(new TextDecoder("latin1").decode(cleaned)).not.toContain("Azahar"); // metadata stripped
+    expect(rows[0].sha256).toBe(await sha256(cleaned));
+
+    const catalog = (await (await SELF.fetch(`${BASE}/v1/catalog`)).json()) as { items: { slug: string; screenshots: { key: string }[] }[] };
+    expect(catalog.items.find((i) => i.slug === slug)?.screenshots.map((s) => s.key)).toEqual([`${slug}/shots/1.png`, `${slug}/shots/2.png`]);
+  });
+
+  it("an update replaces the screenshots, or keeps them when it brings none", async () => {
+    const id = await reviewed({}, "1.0.0", [shot("one"), shot("two")]);
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const token = lastToken;
+    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM screenshots WHERE slug = ?").bind(slug).first<{ n: number }>())!.n;
+
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0")}`);
+    expect(await count()).toBe(2);
+
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.2.0", [shot("new")])}`);
+    expect(await count()).toBe(1);
+    expect(await env.FILES.head(`${slug}/shots/2.png`)).toBeNull();
   });
 });

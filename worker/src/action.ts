@@ -2,19 +2,20 @@
 // with VERDICT_HMAC (src/action-auth.ts) and works only while the submission is `validating`.
 //
 // GET  /v1/submissions/<id>/action                 - what was declared: sizes, sha256, games
-// GET  /v1/submissions/<id>/action/<patch|icon|banner> - the uploaded file
+// GET  /v1/submissions/<id>/action/<patch|icon|banner|shotN> - the uploaded file
 // PUT  /v1/submissions/<id>/action/out/<name>      - what the Action made: <TID>.zip, icon.png,
-//                                                    banner.png, filelist.txt
+//                                                    banner.png, shotN.png, filelist.txt
 // POST /v1/submissions/<id>/verdict                - the result -> review or failed
 
 import { verifyRequest } from "./action-auth";
 import type { Outbound } from "./outbound";
 import { notifyModerator } from "./telegram";
-import { MAX_PATCH_BYTES, PART_LIMITS, PARTS, type Part, type SubmissionVariant } from "./submission-form";
-import { fail, incomingKey, isoIn, json, notAllowed, removeIncoming, type Report, type SubmissionRow } from "./submissions";
+import { MAX_PATCH_BYTES, MAX_SHOTS, PART_LIMITS, PARTS, type SubmissionVariant, type UploadPart } from "./submission-form";
+import { declaredShots, fail, incomingKey, json, notAllowed, removeIncoming, type Report, type SubmissionRow } from "./submissions";
+import { IMAGES } from "./validate/content";
 import type { Issue } from "./validate/rules";
 
-const ROUTE = /^\/v1\/submissions\/([0-9a-f]{16})\/(?:action(?:\/(patch|icon|banner|out\/([0-9A-F]{16}\.zip|icon\.png|banner\.png|filelist\.txt)))?|(verdict))$/;
+const ROUTE = /^\/v1\/submissions\/([0-9a-f]{16})\/(?:action(?:\/(patch|icon|banner|shot[1-6]|out\/([0-9A-F]{16}\.zip|icon\.png|banner\.png|shot[1-6]\.png|filelist\.txt)))?|(verdict))$/;
 const MAX_VERDICT_BYTES = 64 * 1024;
 
 export function outKey(id: string, name: string): string {
@@ -24,6 +25,7 @@ export function outKey(id: string, name: string): string {
 function outLimit(name: string): number {
   if (name.endsWith(".zip")) return MAX_PATCH_BYTES + MAX_PATCH_BYTES / 4; // rebuilt, can come out a little larger
   if (name === "filelist.txt") return 1024 * 1024;
+  if (name.startsWith("shot")) return IMAGES.shot.maxBytes;
   return name === "icon.png" ? PART_LIMITS.icon : PART_LIMITS.banner;
 }
 
@@ -40,15 +42,16 @@ export async function handleAction(request: Request, env: Env, ctx: ExecutionCon
   if (verdict) return request.method === "POST" ? acceptVerdict(request, env, ctx, out, row) : notAllowed(["POST"]);
   if (outName) return request.method === "PUT" ? storeOutput(request, env, id, outName) : notAllowed(["PUT"]);
   if (request.method !== "GET") return notAllowed(["GET"]);
-  if (part) return sendUpload(env, id, part as Part);
+  if (part) return sendUpload(env, id, part as UploadPart);
   return json({
     id,
     variants: JSON.parse(row.variants_json) as SubmissionVariant[],
     files: Object.fromEntries(PARTS.map((p) => [p, { size: row[`${p}_size`], sha256: row[`${p}_sha256`] }])),
+    shots: declaredShots(row).map(({ size, sha256 }) => ({ size, sha256 })),
   });
 }
 
-async function sendUpload(env: Env, id: string, part: Part): Promise<Response> {
+async function sendUpload(env: Env, id: string, part: UploadPart): Promise<Response> {
   const object = await env.FILES.get(incomingKey(id, part));
   if (!object) return fail(404, "NOT_FOUND", "file missing");
   return new Response(object.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(object.size) } });
@@ -73,6 +76,7 @@ interface Verdict {
   variants: { tid: string; size: number; sha256: string }[];
   icon: { size: number; sha256: string } | null;
   banner: { size: number; sha256: string } | null;
+  shots: { size: number; sha256: string }[];
 }
 
 async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, out: Outbound, row: SubmissionRow): Promise<Response> {
@@ -89,7 +93,7 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
   if (verdict.ok) {
     const missing = await checkOutputs(env, row, verdict);
     if (missing) return fail(409, "OUTPUTS", missing);
-    report.outputs = { variants: verdict.variants, icon: verdict.icon!, banner: verdict.banner! };
+    report.outputs = { variants: verdict.variants, icon: verdict.icon!, banner: verdict.banner!, shots: verdict.shots };
     await env.DB.prepare(
       `UPDATE submissions SET status = 'review', report_json = ?, expires_at = NULL,
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'validating'`,
@@ -117,10 +121,12 @@ async function checkOutputs(env: Env, row: SubmissionRow, verdict: Verdict): Pro
   const declared = (JSON.parse(row.variants_json) as SubmissionVariant[]).map((v) => v.tid).sort().join();
   if (verdict.variants.map((v) => v.tid).sort().join() !== declared) return "games differ from the form";
   if (!verdict.icon || !verdict.banner) return "pictures missing";
+  if (verdict.shots.length !== declaredShots(row).length) return "screenshots differ from the form";
   const expected = [
     ...verdict.variants.map((v) => ({ name: `${v.tid}.zip`, ...v })),
     { name: "icon.png", ...verdict.icon },
     { name: "banner.png", ...verdict.banner },
+    ...verdict.shots.map((s, i) => ({ name: `shot${i + 1}.png`, ...s })),
   ];
   for (const file of expected) {
     const head = await env.FILES.head(outKey(row.id, file.name));
@@ -158,6 +164,8 @@ function parseVerdict(text: string): Verdict | null {
     return typeof tid === "string" && /^[0-9A-F]{16}$/.test(tid) && f ? { tid, ...f } : null;
   });
   if (variants.some((v) => v === null)) return null;
+  const shots = (Array.isArray(raw.shots) ? raw.shots : []).slice(0, MAX_SHOTS).map(file);
+  if (shots.some((s) => s === null)) return null;
   const s = (raw.stats ?? {}) as Record<string, unknown>;
   const n = (v: unknown) => (Number.isSafeInteger(v) ? (v as number) : 0);
   return {
@@ -168,6 +176,7 @@ function parseVerdict(text: string): Verdict | null {
     variants: variants as Verdict["variants"],
     icon: file(raw.icon),
     banner: file(raw.banner),
+    shots: shots as Verdict["shots"],
   };
 }
 

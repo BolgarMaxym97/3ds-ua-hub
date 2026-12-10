@@ -44,7 +44,7 @@ export async function readUsage(env: Env): Promise<Usage> {
   const [stored, open] = await env.DB.batch([
     env.DB.prepare("SELECT bytes FROM storage_usage WHERE id = 1"),
     env.DB.prepare(
-      `SELECT COUNT(*) AS active, COALESCE(SUM(patch_size * 2 + icon_size + banner_size), 0) AS reserved
+      `SELECT COUNT(*) AS active, COALESCE(SUM(patch_size * 2 + icon_size + banner_size + shots_size), 0) AS reserved
        FROM submissions WHERE status IN (${ACTIVE_SQL})`,
     ),
   ]);

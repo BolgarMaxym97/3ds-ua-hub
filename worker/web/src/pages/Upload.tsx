@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { checkForm, parseGameVersion, PART_LIMITS, REGIONS, type FieldError, type Part, type Region, type SubmissionMeta } from "../../../src/submission-form";
+import {
+  captionProblem, checkForm, MAX_CAPTION, MAX_SHOTS, parseGameVersion, PART_LIMITS, REGIONS,
+  type FieldError, type Part, type Region, type SubmissionMeta, type UploadPart,
+} from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
 import { checkPatch, checkPicture, mb, type PatchCheck } from "../checkFiles";
 import type { ContactReason } from "../components/ContactModal";
@@ -17,6 +20,13 @@ interface Picked<T> {
 
 type PictureCheck = Awaited<ReturnType<typeof checkPicture>>;
 
+interface ShotPick {
+  key: string;
+  file: File;
+  check: PictureCheck | null; // null while it is being checked
+  caption: string;
+}
+
 const EMPTY_META = { title: "", version: "1.0.0", authors: "", authors_url: "", description: "", changelog: "", text_pct: "100", textures_pct: "" };
 type MetaFields = typeof EMPTY_META;
 
@@ -26,6 +36,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [patch, setPatch] = useState<Picked<PatchCheck> | null>(null);
   const [icon, setIcon] = useState<Picked<PictureCheck> | null>(null);
   const [banner, setBanner] = useState<Picked<PictureCheck> | null>(null);
+  const [shots, setShots] = useState<ShotPick[]>([]);
   const [regions, setRegions] = useState<Record<string, Region | "">>({});
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
@@ -86,9 +97,30 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     }
   };
 
-  const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? [])];
+  // Screenshots are checked again whenever their order changes: the messages name their number.
+  const addShots = async (files: File[]) => {
+    const room = MAX_SHOTS - shots.length;
+    const picked = files.slice(0, room).map((file) => ({ key: crypto.randomUUID(), file, check: null, caption: "" }));
+    setShots((old) => [...old, ...picked]);
+    for (const p of picked) {
+      const check = await checkPicture("shot", p.file);
+      setShots((old) => old.map((s) => (s.key === p.key ? { ...s, check } : s)));
+    }
+  };
+  const moveShot = (i: number, by: number) =>
+    setShots((old) => {
+      const next = [...old];
+      [next[i], next[i + by]] = [next[i + by], next[i]];
+      return next;
+    });
+  const shotIssues: Issue[] = shots.flatMap((s, i) => [
+    ...(s.check?.issues ?? []).map((issue) => ({ ...issue, message: issue.message.replace(/^Скріншот/, `Скріншот ${i + 1}`) })),
+    ...(captionProblem(s.caption.trim()) ? [{ level: "error" as const, code: "CAPTION", message: `Скріншот ${i + 1}: ${captionProblem(s.caption.trim())}` }] : []),
+  ]);
+
+  const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? []), ...shotIssues];
   const filesReady =
-    !!patch?.check && !!icon?.check && !!banner?.check && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
+    !!patch?.check && !!icon?.check && !!banner?.check && shots.every((s) => s.check) && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
   // code.ips is made for one build of the game's code: then the version must be said, 0 included.
   const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
   const versionOk = (tid: string) => {
@@ -128,6 +160,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
         icon: { size: icon.file.size, sha256: icon.check.sha256 },
         banner: { size: banner.file.size, sha256: banner.check.sha256 },
       },
+      shots: shots.map((s) => ({ size: s.file.size, sha256: s.check!.sha256, caption: s.caption.trim() || null })),
     };
   };
 
@@ -222,6 +255,61 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
               {banner?.check && <img src={banner.check.url} alt="Банер" className="drop__banner" />}
             </Drop>
           </div>
+
+          <fieldset className="shot-picks">
+            <legend>
+              Скріншоти <span className="muted">· необов'язково, до {MAX_SHOTS}</span>
+            </legend>
+            <p className="small muted">
+              PNG рівно <b>400×480</b>: обидва екрани консолі в одному файлі, верхній 400×240 над нижнім 320×240 по центру. Перший — той, де переклад
+              видно найкраще. Застосунок показує їх у тому ж порядку.
+            </p>
+            {shots.length > 0 && (
+              <ol className="shot-picks__list">
+                {shots.map((s, i) => (
+                  <li key={s.key} className="shot-picks__item">
+                    {s.check ? <img src={s.check.url} alt={`Скріншот ${i + 1}`} className="shot-picks__img" /> : <div className="shot-picks__img" />}
+                    <div className="shot-picks__side">
+                      <span className="small strong">Скріншот {i + 1}</span>
+                      <input
+                        className="shot-picks__caption"
+                        value={s.caption}
+                        maxLength={MAX_CAPTION}
+                        placeholder="Підпис, напр. Вибір файлу: «НОВА ГРА»"
+                        onChange={(e) => setShots((old) => old.map((x) => (x.key === s.key ? { ...x, caption: e.target.value } : x)))}
+                      />
+                      <div className="shot-picks__actions">
+                        <button type="button" className="button button--ghost button--small" disabled={i === 0} onClick={() => moveShot(i, -1)} aria-label="Вище">
+                          ↑
+                        </button>
+                        <button type="button" className="button button--ghost button--small" disabled={i === shots.length - 1} onClick={() => moveShot(i, 1)} aria-label="Нижче">
+                          ↓
+                        </button>
+                        <button type="button" className="button button--ghost button--small" onClick={() => setShots((old) => old.filter((x) => x.key !== s.key))}>
+                          Прибрати
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {shots.length < MAX_SHOTS && (
+              <label className="button button--ghost shot-picks__add">
+                Додати скріншоти
+                <input
+                  type="file"
+                  accept=".png,image/png"
+                  multiple
+                  className="visually-hidden"
+                  onChange={(e) => {
+                    void addShots([...(e.target.files ?? [])]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+          </fieldset>
 
           {patch?.check && (
             <div className="report">
@@ -379,7 +467,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
         <Send
           api={api}
           siteKey={gate.turnstile}
-          files={{ patch: patch!.file, icon: icon!.file, banner: banner!.file }}
+          files={[["icon", icon!.file], ["banner", banner!.file], ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ["patch", patch!.file]]}
           body={toSend()!}
           onBack={() => setStep(3)}
           onContact={onContact}
@@ -399,7 +487,7 @@ function Send({
 }: {
   api: string;
   siteKey: string;
-  files: Record<Part, File>;
+  files: [UploadPart, File][]; // in the order they are sent: the small ones first
   body: Omit<NewSubmission, "turnstile" | "agree">;
   onBack: () => void;
   onContact: (reason: ContactReason) => void;
@@ -411,7 +499,7 @@ function Send({
   const [done, setDone] = useState<{ id: string; token: string } | null>(null);
   const [problems, setProblems] = useState<Issue[]>([]);
   const turnstileKey = useRef(0);
-  const total = files.patch.size + files.icon.size + files.banner.size;
+  const total = files.reduce((n, [, file]) => n + file.size, 0);
 
   const send = async () => {
     setBusy(true);
@@ -419,10 +507,10 @@ function Send({
     try {
       const created = await createSubmission(api, { ...body, turnstile: token, agree });
       let before = 0;
-      for (const part of ["icon", "banner", "patch"] as const) {
+      for (const [part, file] of files) {
         const offset = before;
-        await uploadPart(api, created.id, created.token, part, files[part], (n) => setSent(offset + n));
-        before += files[part].size;
+        await uploadPart(api, created.id, created.token, part, file, (n) => setSent(offset + n));
+        before += file.size;
       }
       setSent(total);
       await finalizeSubmission(api, created.id, created.token);

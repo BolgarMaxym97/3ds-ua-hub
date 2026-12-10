@@ -21,13 +21,14 @@ export interface DeepResult {
   variants: (Output & { tid: string })[];
   icon: Output | null;
   banner: Output | null;
+  shots: Output[]; // cleaned, in order; only when all of them are good
   tree: string; // for the moderator's message, at most TREE_MAX characters
   filelist: string; // every file: path, size, sha256
 }
 
 export const TREE_MAX = 3500;
 
-export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uint8Array): Promise<DeepResult> {
+export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uint8Array, shots: Uint8Array[] = []): Promise<DeepResult> {
   const result: DeepResult = {
     ok: false,
     issues: [],
@@ -35,6 +36,7 @@ export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uin
     variants: [],
     icon: null,
     banner: null,
+    shots: [],
     tree: "",
     filelist: "",
   };
@@ -64,6 +66,14 @@ export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uin
     if (typeof png === "string") issues.push({ level: "error", code: "BROKEN_PNG", message: `${IMAGES[kind].label}: ${png}.` });
     result.issues.push(...issues);
     if (png instanceof Uint8Array) result[kind] = await output(png);
+  }
+  for (const [i, bytes] of shots.entries()) {
+    const label = `Скріншот ${i + 1}`;
+    const issues = checkImage("shot", bytes, label);
+    const png = issues.length === 0 ? decodePng(bytes) : null;
+    if (typeof png === "string") issues.push({ level: "error", code: "BROKEN_PNG", message: `${label}: ${png}.` });
+    result.issues.push(...issues);
+    if (png instanceof Uint8Array) result.shots.push(await output(png));
   }
 
   if (result.issues.some((i) => i.level === "error")) return result;

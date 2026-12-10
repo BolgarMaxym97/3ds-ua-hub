@@ -5,7 +5,7 @@
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import type { SubmissionMeta, SubmissionVariant } from "./submission-form";
-import { removeIncoming, type Report, type SubmissionRow } from "./submissions";
+import { declaredShots, removeIncoming, type Report, type SubmissionRow } from "./submissions";
 
 export const REJECT_REASONS = {
   piracy: "В архіві файли гри, а не лише змінені ресурси, або це чужий переклад без дозволу автора.",
@@ -19,6 +19,11 @@ export type Decision = { ok: true; slug: string } | { ok: false; message: string
 
 // The catalog's file key for each game: <slug>/patch/<version>/<region>.zip, a letter added when
 // two games share a region (files.ts allows [a-z]+ there).
+// Where the catalog keeps a translation's screenshot (docs/FILLING.md, migrations/0005).
+export function shotKey(slug: string, position: number): string {
+  return `${slug}/shots/${position}.png`;
+}
+
 export function variantKeys(slug: string, version: string, variants: SubmissionVariant[]): string[] {
   const used = new Map<string, number>();
   return variants.map((v) => {
@@ -50,11 +55,20 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
   const keys = variantKeys(row.slug, meta.version, variants);
   const built = new Map(report.outputs.variants.map((v) => [v.tid, v]));
+  // Screenshots, when the submission brought any, replace all the old ones; an update without them
+  // keeps what the translation had.
+  const shots = report.outputs.shots ?? [];
+  const captions = declaredShots(row).map((s) => s.caption);
+  const oldShots =
+    shots.length > 0 && row.kind === "update"
+      ? (await env.DB.prepare("SELECT position FROM screenshots WHERE slug = ?").bind(row.slug).all<{ position: number }>()).results.map((r) => r.position)
+      : [];
 
   const copies = [
     ...variants.map((v, i) => ({ from: outKey(row.id, `${v.tid}.zip`), to: keys[i], file: built.get(v.tid)!, type: "application/zip" })),
     { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
     { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
+    ...shots.map((s, i) => ({ from: outKey(row.id, `shot${i + 1}.png`), to: shotKey(row.slug, i + 1), file: s, type: "image/png" })),
   ];
   for (const c of copies) {
     if (!c.file) return { ok: false, message: `Немає ${c.from}.` };
@@ -101,6 +115,14 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     ),
     ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),
     ...variantRows,
+    ...(shots.length > 0
+      ? [
+          env.DB.prepare("DELETE FROM screenshots WHERE slug = ?").bind(row.slug),
+          ...shots.map((s, i) =>
+            env.DB.prepare("INSERT INTO screenshots (slug, position, sha256, caption) VALUES (?, ?, ?, ?)").bind(row.slug, i + 1, s.sha256, captions[i] ?? null),
+          ),
+        ]
+      : []),
     env.DB.prepare(
       `UPDATE submissions SET status = 'published', email = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
        WHERE id = ?`,
@@ -112,7 +134,10 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   ]);
   await removeIncoming(env.FILES, row.id);
   // The previous version's zips, now that the catalog no longer names them.
-  const stale = old.map((v) => v.file_key).filter((key) => !keys.includes(key));
+  const stale = [
+    ...old.map((v) => v.file_key).filter((key) => !keys.includes(key)),
+    ...oldShots.filter((p) => p > shots.length).map((p) => shotKey(row.slug, p)),
+  ];
   if (stale.length > 0) await env.FILES.delete(stale);
 
   if (row.email) {

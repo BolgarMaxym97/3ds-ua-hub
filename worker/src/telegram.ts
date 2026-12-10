@@ -10,7 +10,7 @@ import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
 import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
-import { fail, json, type Report, type SubmissionRow } from "./submissions";
+import { declaredShots, fail, json, type Report, type SubmissionRow } from "./submissions";
 
 const LINK_DAYS = 7;
 const MOD_FILE = /^\/v1\/mod\/([0-9a-f]{16})\/([0-9A-F]{16}\.zip|filelist\.txt)$/;
@@ -38,16 +38,24 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
   const report = JSON.parse(row.report_json ?? "{}") as Report;
 
+  // One album: banner, icon, then the screenshots with their captions (Telegram takes up to 10).
+  const shots = report.outputs?.shots ?? [];
+  const captions = declaredShots(row).map((c) => c.caption);
+  const names = ["banner", "icon", ...shots.map((_, i) => `shot${i + 1}`)];
   const pictures = new FormData();
   pictures.append("chat_id", chat);
   pictures.append(
     "media",
-    JSON.stringify([
-      { type: "photo", media: "attach://banner", caption: `#${row.id} · ${meta.title}`.slice(0, 1000) },
-      { type: "photo", media: "attach://icon" },
-    ]),
+    JSON.stringify(
+      names.map((name, i) => ({
+        type: "photo",
+        media: `attach://${name}`,
+        ...(i === 0 ? { caption: `#${row.id} · ${meta.title}`.slice(0, 1000) } : {}),
+        ...(i >= 2 ? { caption: `Скріншот ${i - 1}${captions[i - 2] ? `: ${captions[i - 2]}` : ""}` } : {}),
+      })),
+    ),
   );
-  for (const name of ["banner", "icon"] as const) {
+  for (const name of names) {
     const object = await env.FILES.get(outKey(row.id, `${name}.png`));
     if (object) pictures.append(name, new Blob([await object.arrayBuffer()], { type: "image/png" }), `${name}.png`);
   }

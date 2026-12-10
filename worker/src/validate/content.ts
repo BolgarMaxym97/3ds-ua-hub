@@ -122,10 +122,13 @@ export function pngSize(bytes: Uint8Array): { width: number; height: number } | 
 export const IMAGES = {
   icon: { width: 48, height: 48, maxBytes: 256 * 1024, label: "Іконка" },
   banner: { width: 400, height: 120, maxBytes: 512 * 1024, label: "Банер" },
+  // Both screens as the console shows them: the top 400x240 over the bottom 320x240, centred.
+  shot: { width: 400, height: 480, maxBytes: 512 * 1024, label: "Скріншот" },
 } as const;
 
-export function checkImage(kind: keyof typeof IMAGES, bytes: Uint8Array): Issue[] {
-  const spec = IMAGES[kind];
+// `label` names the picture in the messages when there are several of a kind ("Скріншот 2").
+export function checkImage(kind: keyof typeof IMAGES, bytes: Uint8Array, label?: string): Issue[] {
+  const spec = { ...IMAGES[kind], label: label ?? IMAGES[kind].label };
   const size = pngSize(bytes);
   if (!size) return [{ level: "error", code: "NOT_PNG", message: `${spec.label}: потрібен файл PNG.` }];
   const issues: Issue[] = [];

@@ -45,9 +45,9 @@ export async function checkPatch(file: File): Promise<PatchCheck> {
   return result;
 }
 
-export async function checkPicture(kind: keyof typeof IMAGES, file: File): Promise<{ issues: Issue[]; sha256: string; url: string }> {
+export async function checkPicture(kind: keyof typeof IMAGES, file: File, label?: string): Promise<{ issues: Issue[]; sha256: string; url: string }> {
   const buffer = await file.arrayBuffer();
-  return { issues: checkImage(kind, new Uint8Array(buffer)), sha256: await sha256(buffer), url: URL.createObjectURL(file) };
+  return { issues: checkImage(kind, new Uint8Array(buffer), label), sha256: await sha256(buffer), url: URL.createObjectURL(file) };
 }
 
 export function mb(bytes: number): string {

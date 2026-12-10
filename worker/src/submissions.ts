@@ -11,7 +11,11 @@
 // never unpacks the archive (10 ms of CPU): it reads the zip's directory with two range requests
 // and runs the same rules as the browser; the GitHub Action checks the bytes later.
 
-import { checkForm, PART_LIMITS, PARTS, slugify, type Part, type SubmissionForm, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
+import {
+  checkForm, isShot, MAX_SHOTS, PART_LIMITS, PARTS, SHOT_PARTS, slugify,
+  type DeclaredFile, type DeclaredShot, type SubmissionForm, type SubmissionMeta, type SubmissionVariant, type UploadPart,
+} from "./submission-form";
+import { IMAGES } from "./validate/content";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
 import { notifyModerator } from "./telegram";
@@ -26,13 +30,26 @@ const ID = /^[0-9a-f]{16}$/;
 const TOKEN = /^uah_[A-Za-z0-9_-]{32}$/;
 const MAX_FORM_BYTES = 16 * 1024;
 const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
-const RESERVE_MINUTES = 60; // to send the three files
+const RESERVE_MINUTES = 60; // to send the files
 const VALIDATE_MINUTES = 30; // for the GitHub Action to answer
 
-const CONTENT_TYPES: Record<Part, string> = { patch: "application/zip", icon: "image/png", banner: "image/png" };
-
-export function incomingKey(id: string, part: Part): string {
+export function incomingKey(id: string, part: UploadPart): string {
   return `incoming/${id}/${part}.${part === "patch" ? "zip" : "png"}`;
+}
+
+export function declaredShots(row: Pick<Row, "shots_json">): DeclaredShot[] {
+  return JSON.parse(row.shots_json ?? "[]") as DeclaredShot[];
+}
+
+// The files this submission uploads: the three it must, then its screenshots.
+export function uploadParts(row: Pick<Row, "shots_json">): UploadPart[] {
+  return [...PARTS, ...SHOT_PARTS.slice(0, declaredShots(row).length)];
+}
+
+// What the form said about one of them: size and sha256. null for a screenshot it did not declare.
+export function declaredFile(row: Row, part: UploadPart): DeclaredFile | null {
+  if (isShot(part)) return declaredShots(row)[Number(part.slice(4)) - 1] ?? null;
+  return { size: row[`${part}_size`], sha256: row[`${part}_sha256`] };
 }
 
 interface Row {
@@ -48,6 +65,8 @@ interface Row {
   icon_sha256: string;
   banner_size: number;
   banner_sha256: string;
+  shots_json: string;
+  shots_size: number;
   report_json: string | null;
   reject_reason: string | null;
   token_hash: string;
@@ -66,7 +85,12 @@ export interface Report {
   // From the GitHub Action:
   stats?: { entries: number; unpacked: number; ipsRecords: number; romfsFiles: number; romfsSize: number };
   tree?: string;
-  outputs?: { variants: { tid: string; size: number; sha256: string }[]; icon: { size: number; sha256: string }; banner: { size: number; sha256: string } };
+  outputs?: {
+    variants: { tid: string; size: number; sha256: string }[];
+    icon: { size: number; sha256: string };
+    banner: { size: number; sha256: string };
+    shots?: { size: number; sha256: string }[]; // cleaned, in the declared order
+  };
 }
 
 export async function handleSubmissions(request: Request, env: Env, ctx: ExecutionContext, out: Outbound): Promise<Response | null> {
@@ -78,18 +102,18 @@ export async function handleSubmissions(request: Request, env: Env, ctx: Executi
   const fromAction = await handleAction(request, env, ctx, out);
   if (fromAction) return fromAction;
 
-  const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|finalize))?$/.exec(pathname);
+  const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|shot[1-6]|finalize))?$/.exec(pathname);
   if (!match) return null;
   const [, id, action] = match;
   if (!(await allowed(env.API_LIMIT, request))) return fail(429, "RATE_LIMIT", "Забагато запитів. Зачекайте хвилину.");
   if (action === undefined) return request.method === "GET" ? status(request, env, id) : notAllowed(["GET"]);
   if (action === "finalize") return request.method === "POST" ? finalize(request, env, ctx, out, id) : notAllowed(["POST"]);
-  return request.method === "PUT" ? upload(request, env, id, action as Part) : notAllowed(["PUT"]);
+  return request.method === "PUT" ? upload(request, env, id, action as UploadPart) : notAllowed(["PUT"]);
 }
 
 async function uploadStatus(env: Env): Promise<Response> {
   const usage = await readUsage(env);
-  const reason = closedReason(env, usage, PART_LIMITS.patch * 2 + PART_LIMITS.icon + PART_LIMITS.banner);
+  const reason = closedReason(env, usage, PART_LIMITS.patch * 2 + PART_LIMITS.icon + PART_LIMITS.banner + MAX_SHOTS * IMAGES.shot.maxBytes);
   return json({ open: reason === null, reason, turnstile: env.TURNSTILE_SITE_KEY }, 200, { "Cache-Control": "no-store" });
 }
 
@@ -114,7 +138,8 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
     return fail(403, "TURNSTILE", "Перевірка «я не робот» не пройшла. Оновіть сторінку й спробуйте ще раз.");
   }
 
-  const declared = form.files.patch.size * 2 + form.files.icon.size + form.files.banner.size; // as quota.ts counts it
+  // as quota.ts counts it
+  const declared = form.files.patch.size * 2 + form.files.icon.size + form.files.banner.size + shotsSize(form.shots);
   const reason = closedReason(env, await readUsage(env), declared);
   if (reason) return json({ error: "CLOSED", reason, message: CLOSED_MESSAGES[reason] }, 503);
 
@@ -186,32 +211,37 @@ async function insert(db: D1Database, s: { id: string; kind: "new" | "update"; s
   await db
     .prepare(
       `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256,
-                                banner_size, banner_sha256, token_hash, email, ip_hash, expires_at)
-       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                banner_size, banner_sha256, shots_json, shots_size, token_hash, email, ip_hash, expires_at)
+       VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       s.id, s.kind, s.slug, JSON.stringify(form.meta), JSON.stringify(form.variants),
       form.files.patch.size, form.files.patch.sha256, form.files.icon.size, form.files.icon.sha256,
-      form.files.banner.size, form.files.banner.sha256, s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
+      form.files.banner.size, form.files.banner.sha256, JSON.stringify(form.shots), shotsSize(form.shots), s.tokenHash, form.email, s.ipHash, isoIn(RESERVE_MINUTES),
     )
     .run();
 }
 
-async function upload(request: Request, env: Env, id: string, part: Part): Promise<Response> {
+function shotsSize(shots: DeclaredShot[]): number {
+  return shots.reduce((n, s) => n + s.size, 0);
+}
+
+async function upload(request: Request, env: Env, id: string, part: UploadPart): Promise<Response> {
   const auth = await authorize(request, env, id);
   if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено.");
   const { row } = auth;
   if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Час на завантаження файлів минув. Почніть заявку заново.");
 
-  const size = row[`${part}_size`];
-  if (Number(request.headers.get("Content-Length")) !== size || request.body === null) {
+  const declared = declaredFile(row, part);
+  if (!declared) return fail(400, "NOT_DECLARED", "Цього скріншота немає в заявці.");
+  if (Number(request.headers.get("Content-Length")) !== declared.size || request.body === null) {
     return fail(400, "SIZE_MISMATCH", `${part}: розмір не той, що в заявці.`);
   }
   try {
     // R2 compares the bytes with the sha256 itself, so this Worker only passes the stream through.
     await env.FILES.put(incomingKey(id, part), request.body, {
-      sha256: row[`${part}_sha256`],
-      httpMetadata: { contentType: CONTENT_TYPES[part] },
+      sha256: declared.sha256,
+      httpMetadata: { contentType: part === "patch" ? "application/zip" : "image/png" },
     });
   } catch {
     return fail(400, "CHECKSUM", `${part}: файл пошкодився під час завантаження. Спробуйте ще раз.`);
@@ -225,8 +255,9 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
   const { row, token } = auth;
   if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Заявку вже надіслано або час на неї минув.");
 
-  const heads = await Promise.all(PARTS.map((part) => env.FILES.head(incomingKey(id, part))));
-  const missing = PARTS.filter((part, i) => heads[i]?.size !== row[`${part}_size`]);
+  const parts = uploadParts(row);
+  const heads = await Promise.all(parts.map((part) => env.FILES.head(incomingKey(id, part))));
+  const missing = parts.filter((part, i) => heads[i]?.size !== declaredFile(row, part)?.size);
   if (missing.length > 0) return json({ error: "MISSING_FILES", message: "Не всі файли завантажено.", missing }, 409);
 
   const report = await quickCheck(env.FILES, id, row);
@@ -262,7 +293,7 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
 }
 
 // The zip's directory and the two pictures: the same rules the browser ran, on what really arrived.
-export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json">): Promise<Report> {
+export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "patch_size" | "variants_json" | "shots_json">): Promise<Report> {
   const report: Report = { issues: [], entries: 0, unpacked: 0, titles: [] };
   try {
     const key = incomingKey(id, "patch");
@@ -288,6 +319,12 @@ export async function quickCheck(bucket: R2Bucket, id: string, row: Pick<Row, "p
   for (const kind of ["icon", "banner"] as const) {
     const object = await bucket.get(incomingKey(id, kind));
     if (object) report.issues.push(...checkImage(kind, new Uint8Array(await object.arrayBuffer())));
+  }
+  // Screenshots: the PNG header is enough here (the size was checked against the form on upload);
+  // the GitHub Action decodes them whole.
+  for (const [i, part] of SHOT_PARTS.slice(0, declaredShots(row).length).entries()) {
+    const object = await bucket.get(incomingKey(id, part), { range: { offset: 0, length: 33 } });
+    if (object) report.issues.push(...checkImage("shot", new Uint8Array(await object.arrayBuffer()), `Скріншот ${i + 1}`));
   }
   return report;
 }

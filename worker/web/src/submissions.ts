@@ -2,7 +2,7 @@
 // HttpOnly cookie the Worker sets; this code only sees the token of the one just made.
 
 import type { Issue } from "../../src/validate/rules";
-import type { Part, SubmissionMeta, SubmissionVariant } from "../../src/submission-form";
+import type { Part, SubmissionMeta, SubmissionVariant, UploadPart } from "../../src/submission-form";
 
 export interface SubmissionView {
   id: string;
@@ -53,6 +53,7 @@ export interface NewSubmission {
   meta: SubmissionMeta;
   variants: SubmissionVariant[];
   files: Record<Part, { size: number; sha256: string }>;
+  shots: { size: number; sha256: string; caption: string | null }[];
 }
 
 export function createSubmission(api: string, body: NewSubmission) {
@@ -64,7 +65,7 @@ export function createSubmission(api: string, body: NewSubmission) {
 }
 
 // XMLHttpRequest, not fetch: only it reports upload progress.
-export function uploadPart(api: string, id: string, token: string, part: Part, file: Blob, onProgress: (sent: number) => void): Promise<void> {
+export function uploadPart(api: string, id: string, token: string, part: UploadPart, file: Blob, onProgress: (sent: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `${api}/submissions/${id}/${part}`);

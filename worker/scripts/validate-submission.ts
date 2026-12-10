@@ -3,7 +3,7 @@
 // (bundled first: the workflow runs esbuild on this file). Locally, against `wrangler dev`, the same
 // with HUB_URL=http://127.0.0.1:8787 and the VERDICT_HMAC from .dev.vars.
 //
-// Downloads the three files, checks every byte (src/validate/deep.ts), uploads the rebuilt Hub zips
+// Downloads the files (archive, icon, banner, screenshots), checks every byte (src/validate/deep.ts), uploads the rebuilt Hub zips
 // and the cleaned pictures, then sends the verdict. Nothing from the archive is ever run.
 
 import { EMPTY_SHA256, signRequest } from "../src/action-auth";
@@ -45,20 +45,23 @@ async function verdict(body: object): Promise<string> {
 async function main(): Promise<void> {
   const info = (await (await call("GET", `${base}/action`)).json()) as {
     files: Record<"patch" | "icon" | "banner", { size: number; sha256: string }>;
+    shots?: { size: number; sha256: string }[];
   };
-  const [patch, icon, banner] = await Promise.all([
+  const [patch, icon, banner, ...shots] = await Promise.all([
     download("patch", info.files.patch),
     download("icon", info.files.icon),
     download("banner", info.files.banner),
+    ...(info.shots ?? []).map((s, i) => download(`shot${i + 1}`, s)),
   ]);
 
-  const result: DeepResult = await deepCheck(patch, icon, banner);
+  const result: DeepResult = await deepCheck(patch, icon, banner, shots);
   for (const issue of result.issues) console.log(`${issue.level} ${issue.code}: ${issue.message}`);
 
   if (result.ok) {
     for (const v of result.variants) await upload(`${v.tid}.zip`, v.bytes);
     await upload("icon.png", result.icon!.bytes);
     await upload("banner.png", result.banner!.bytes);
+    for (const [i, shot] of result.shots.entries()) await upload(`shot${i + 1}.png`, shot.bytes);
     await upload("filelist.txt", new TextEncoder().encode(result.filelist));
   }
   const status = await verdict({
@@ -69,6 +72,7 @@ async function main(): Promise<void> {
     variants: result.variants.map(({ tid, size, sha256 }) => ({ tid, size, sha256 })),
     icon: result.icon && { size: result.icon.size, sha256: result.icon.sha256 },
     banner: result.banner && { size: result.banner.size, sha256: result.banner.sha256 },
+    shots: result.shots.map(({ size, sha256 }) => ({ size, sha256 })),
   });
   console.log(`${id}: ${status}`);
   console.log(result.tree);
@@ -86,6 +90,7 @@ main().catch(async (e: unknown) => {
       variants: [],
       icon: null,
       banner: null,
+      shots: [],
     });
   } catch {
     /* the Cron marks it failed later */
