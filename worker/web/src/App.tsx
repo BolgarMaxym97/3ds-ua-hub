@@ -12,6 +12,14 @@ import { Link, navigate, usePath } from "./router";
 
 const API = PLATFORMS.find((p) => p.id === "3ds")!.api!;
 
+const DEFAULT_TITLE = "Українські переклади ігор для Nintendo 3DS — 3DS UA Hub";
+const TITLES: Record<string, string> = {
+  "/3ds/install": "Як встановити 3DS UA Hub на Nintendo 3DS",
+  "/3ds/translators": "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
+  "/3ds/upload": "Додати свій український переклад гри для Nintendo 3DS",
+  "/3ds/my": "Мої заявки — 3DS UA Hub",
+};
+
 export function App() {
   const path = usePath();
   const [contact, setContact] = useState<ContactReason | null>(null);
@@ -20,6 +28,12 @@ export function App() {
   // "/" and a trailing slash land on the one open hub.
   useEffect(() => {
     if (path === "/" || path === "/3ds/") navigate("/3ds");
+  }, [path]);
+
+  // The tab title when moving between pages without a reload; the Worker puts the same ones in the
+  // HTML of a page loaded directly (worker/src/seo.ts). A translation's page sets its own.
+  useEffect(() => {
+    if (!path.startsWith("/3ds/t/")) document.title = TITLES[path] ?? DEFAULT_TITLE;
   }, [path]);
 
   return (

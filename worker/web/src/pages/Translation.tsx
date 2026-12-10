@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { fileUrl, formatDate, type CatalogItem } from "../api";
 import { Cover, GameIcon } from "../components/GameIcon";
 import { Link } from "../router";
@@ -7,6 +7,11 @@ import { Progress } from "./Catalog";
 
 export function Translation({ api, slug }: { api: string; slug: string }) {
   const catalog = useCatalog(api);
+  const title = catalog.status === "ready" ? catalog.items.find((i) => i.slug === slug)?.title : undefined;
+  // the same title the Worker gives this page (worker/src/seo.ts)
+  useEffect(() => {
+    if (title) document.title = `${title} українською — переклад для Nintendo 3DS | 3DS UA Hub`;
+  }, [title]);
 
   if (catalog.status === "loading") return <main className="page"><p className="muted center">Завантажуємо…</p></main>;
   if (catalog.status === "error") {

@@ -103,6 +103,6 @@ describe("other routes", () => {
   });
 
   it("says 404 elsewhere", async () => {
-    expect((await SELF.fetch("https://hub.example/")).status).toBe(404);
+    expect((await SELF.fetch("https://hub.example/v1/nothing")).status).toBe(404);
   });
 });

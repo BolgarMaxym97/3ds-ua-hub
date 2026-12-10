@@ -144,6 +144,28 @@ export async function buildCatalog(db: D1Database): Promise<string> {
   return JSON.stringify({ v: CATALOG_VERSION, app: CATALOG_APP, items });
 }
 
+// The built catalog, kept for CATALOG_CACHE_SECONDS in this isolate. The website asks for it on
+// every visit, and each build reads every row of `events` for the install counts: without this the
+// site alone would eat D1's free daily reads. The Cache API would be the usual place, but on a
+// workers.dev address it stores nothing. The website's pages (seo.ts) read the same copy.
+export interface CachedCatalog {
+  body: string;
+  etag: string;
+  signature: string;
+  at: number;
+}
+
+let cached: CachedCatalog | null = null;
+
+export async function cachedCatalog(env: Env): Promise<CachedCatalog> {
+  const ttl = Number(env.CATALOG_CACHE_SECONDS ?? 0) * 1000;
+  if (cached === null || Date.now() - cached.at >= ttl) {
+    const body = await buildCatalog(env.DB);
+    cached = { body, etag: `"${await sha256(body)}"`, signature: await sign(body, env.SIGNING_KEY), at: Date.now() };
+  }
+  return cached;
+}
+
 // The secret holds the private key as a JWK (scripts/keygen.mjs makes it).
 export async function sign(body: string, jwk: string): Promise<string> {
   // `alg` is optional and spelled "EdDSA" or "Ed25519" depending on who exported the key;

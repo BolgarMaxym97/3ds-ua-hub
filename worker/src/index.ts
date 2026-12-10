@@ -1,9 +1,10 @@
-import { buildCatalog, sha256, sign } from "./catalog";
+import { cachedCatalog } from "./catalog";
 import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
 import { serveFile } from "./files";
 import { outbound } from "./outbound";
+import { isPage, robots, servePage, sitemap } from "./seo";
 import { handleSubmissions, sweep } from "./submissions";
 import { handleTelegram } from "./telegram";
 
@@ -15,7 +16,9 @@ import { handleTelegram } from "./telegram";
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
-// anything else: the website (wrangler.jsonc "assets"), which never reaches this code
+// GET|HEAD /, /3ds, /3ds/* - the website's index.html with each page's title, description and text
+//          for search engines and link previews; GET /robots.txt, /sitemap.xml - seo.ts
+// anything else: the website's files (wrangler.jsonc "assets"), which never reach this code
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -39,6 +42,9 @@ export default {
       if (response) return response;
     }
     if (pathname === "/dl/3ds-ua-hub.cia") return only(request, ["GET", "HEAD"]) ?? serveLatestCia();
+    if (pathname === "/robots.txt") return only(request, ["GET", "HEAD"]) ?? robots(request);
+    if (pathname === "/sitemap.xml") return only(request, ["GET", "HEAD"]) ?? sitemap(request, env);
+    if (isPage(pathname)) return only(request, ["GET", "HEAD"]) ?? servePage(request, env);
     return new Response(null, { status: 404 });
   },
 
@@ -53,19 +59,8 @@ function only(request: Request, methods: string[]): Response | null {
   return new Response(null, { status: 405, headers: { Allow: methods.join(", ") } });
 }
 
-// The built catalog, kept for CATALOG_CACHE_SECONDS in this isolate. The website asks for it on
-// every visit, and each build reads every row of `events` for the install counts: without this the
-// site alone would eat D1's free daily reads. The Cache API would be the usual place, but on a
-// workers.dev address it stores nothing.
-let cached: { body: string; etag: string; signature: string; at: number } | null = null;
-
 async function catalog(request: Request, env: Env): Promise<Response> {
-  const ttl = Number(env.CATALOG_CACHE_SECONDS ?? 0) * 1000;
-  if (cached === null || Date.now() - cached.at >= ttl) {
-    const body = await buildCatalog(env.DB);
-    cached = { body, etag: `"${await sha256(body)}"`, signature: await sign(body, env.SIGNING_KEY), at: Date.now() };
-  }
-  const { body, etag, signature } = cached;
+  const { body, etag, signature } = await cachedCatalog(env);
   if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers: { ETag: etag } });
 
   return new Response(body, {
