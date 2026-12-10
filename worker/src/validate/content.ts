@@ -126,6 +126,55 @@ export const IMAGES = {
   shot: { width: 400, height: 480, maxBytes: 512 * 1024, label: "Скріншот" },
 } as const;
 
+// The website's picture of a translation (box art): JPEG or PNG, any proportions.
+export const WEB_IMAGE = { minSide: 300, maxSide: 1600, maxBytes: 1024 * 1024, label: "Обкладинка" } as const;
+
+export interface PictureInfo {
+  type: "jpg" | "png";
+  width: number;
+  height: number;
+}
+
+// Type and size from the first bytes: the PNG IHDR, or the JPEG frame header (after any APPn
+// segments, so a whole file or its first 128 KB).
+export function pictureInfo(bytes: Uint8Array): PictureInfo | null {
+  const png = pngSize(bytes);
+  if (png) return { type: "png", ...png };
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let at = 2;
+  while (at + 4 <= bytes.byteLength) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1];
+    if (marker === 0xff) {
+      at++; // fill byte
+      continue;
+    }
+    const length = (bytes[at + 2] << 8) | bytes[at + 3];
+    if (length < 2) return null;
+    // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC): height and width follow the precision byte
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (at + 9 > bytes.byteLength) return null;
+      return { type: "jpg", height: (bytes[at + 5] << 8) | bytes[at + 6], width: (bytes[at + 7] << 8) | bytes[at + 8] };
+    }
+    if (marker === 0xda || marker === 0xd9) return null; // image data before any frame header
+    at += 2 + length;
+  }
+  return null;
+}
+
+// `size` is the whole file's, when only its start is at hand.
+export function checkWebImage(bytes: Uint8Array, size = bytes.byteLength): Issue[] {
+  const { label, minSide, maxSide, maxBytes } = WEB_IMAGE;
+  const info = pictureInfo(bytes);
+  if (!info) return [{ level: "error", code: "NOT_PICTURE", message: `${label}: потрібен файл JPEG або PNG.` }];
+  const issues: Issue[] = [];
+  if (Math.min(info.width, info.height) < minSide || Math.max(info.width, info.height) > maxSide) {
+    issues.push({ level: "error", code: "IMAGE_SIZE", message: `${label} ${info.width}×${info.height}: кожна сторона має бути від ${minSide} до ${maxSide} px.` });
+  }
+  if (size > maxBytes) issues.push({ level: "error", code: "IMAGE_TOO_LARGE", message: `${label} більша за ${maxBytes / 1024 / 1024} МБ.` });
+  return issues;
+}
+
 // `label` names the picture in the messages when there are several of a kind ("Скріншот 2").
 export function checkImage(kind: keyof typeof IMAGES, bytes: Uint8Array, label?: string): Issue[] {
   const spec = { ...IMAGES[kind], label: label ?? IMAGES[kind].label };

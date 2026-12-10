@@ -1,7 +1,7 @@
 // What the upload form sends, and the rules it must meet. The website runs these before it sends
 // anything, the Worker again on what it receives; both show the same messages.
 
-import { IMAGES } from "./validate/content";
+import { IMAGES, WEB_IMAGE } from "./validate/content";
 
 export const MAX_PATCH_BYTES = 50 * 1024 * 1024;
 export const REGIONS = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN"] as const;
@@ -60,6 +60,7 @@ export interface SubmissionForm {
   variants: SubmissionVariant[];
   files: { patch: DeclaredFile; icon: DeclaredFile; banner: DeclaredFile };
   shots: DeclaredShot[]; // optional; in the order the app shows them
+  web: DeclaredFile | null; // the website's picture; optional
 }
 
 export interface FieldError {
@@ -79,14 +80,15 @@ export const PART_LIMITS: Record<Part, number> = {
 export const MAX_SHOTS = 6;
 export const SHOT_PARTS = ["shot1", "shot2", "shot3", "shot4", "shot5", "shot6"] as const;
 export type ShotPart = (typeof SHOT_PARTS)[number];
-// Every file a submission can upload: the three it must, and its screenshots.
-export type UploadPart = Part | ShotPart;
+// Every file a submission can upload: the three it must, its screenshots and the website's picture.
+export type UploadPart = Part | ShotPart | "web";
 
 export function isShot(part: UploadPart): part is ShotPart {
   return part.startsWith("shot");
 }
 
 export function uploadLimit(part: UploadPart): number {
+  if (part === "web") return WEB_IMAGE.maxBytes;
   return isShot(part) ? IMAGES.shot.maxBytes : PART_LIMITS[part];
 }
 
@@ -217,8 +219,20 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
     }
   });
 
+  let web: DeclaredFile | null = null;
+  if (body.web !== undefined && body.web !== null) {
+    const f = (typeof body.web === "object" ? body.web : {}) as Record<string, unknown>;
+    if (typeof f.size !== "number" || !Number.isSafeInteger(f.size) || f.size <= 0 || f.size > WEB_IMAGE.maxBytes) {
+      add("web", `${WEB_IMAGE.label}: розмір до ${formatLimit(WEB_IMAGE.maxBytes)}.`);
+    } else if (typeof f.sha256 !== "string" || !SHA256.test(f.sha256)) {
+      add("web", `${WEB_IMAGE.label}: немає контрольної суми.`);
+    } else {
+      web = { size: f.size, sha256: f.sha256 };
+    }
+  }
+
   if (body.agree !== true) add("agree", "Підтвердьте, що маєте право публікувати переклад.");
-  return { form: errors.length === 0 ? { meta, email, variants, files, shots } : null, errors };
+  return { form: errors.length === 0 ? { meta, email, variants, files, shots, web } : null, errors };
 }
 
 export const PART_LABELS: Record<Part, string> = { patch: "Архів", icon: "Іконка", banner: "Банер" };

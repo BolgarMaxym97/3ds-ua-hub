@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { formatDate, regionsOf, type CatalogItem } from "../api";
-import { GameIcon } from "../components/GameIcon";
+import { Cover, GameIcon } from "../components/GameIcon";
 import type { ContactReason } from "../components/ContactModal";
 import { plural } from "../plural";
 import { Link } from "../router";
@@ -90,6 +90,7 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
 function Card({ api, item }: { api: string; item: CatalogItem }) {
   return (
     <Link href={`/3ds/t/${encodeURIComponent(item.slug)}`} className="card">
+      <Cover api={api} item={item} className="card__cover" />
       <div className="card__top">
         <GameIcon api={api} item={item} />
         <div className="card__title">

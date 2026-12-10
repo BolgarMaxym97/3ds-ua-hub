@@ -241,3 +241,11 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .shot-picks__caption { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 36px; font: inherit; font-size: 13px; width: 100%; box-sizing: border-box; }
 .shot-picks__actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .shot-picks__add { width: fit-content; cursor: pointer; }
+.card__cover { margin: -16px -16px 0; aspect-ratio: 8 / 7; overflow: hidden; border-radius: var(--radius) var(--radius) 0 0; border-bottom: 1px solid var(--border); background: #0e1014; }
+.cover__art { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top; }
+.cover--banner { display: flex; align-items: center; justify-content: center; }
+.cover__banner { width: 100%; height: auto; image-rendering: pixelated; }
+.detail__cover { border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: #0e1014; }
+.detail__cover .cover__art { height: auto; }
+.drop__cover { max-width: 100%; max-height: 120px; border-radius: 6px; }
+.drop__clear { align-self: flex-end; background: none; border: 0; padding: 0; cursor: pointer; margin-top: -8px; }

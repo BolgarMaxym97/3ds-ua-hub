@@ -38,3 +38,21 @@ function initials(title: string): string {
   const words = title.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return words.slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 }
+
+// The card's and the page's big picture: the website image (box art) when there is one, else the
+// banner the console shows, letterboxed on the game's colour.
+export function Cover({ api, item, className }: { api: string; item: CatalogItem; className: string }) {
+  const [broken, setBroken] = useState(false);
+  if (item.web_image && !broken) {
+    return (
+      <div className={className}>
+        <img className="cover__art" src={fileUrl(api, item.web_image)} alt="" loading="lazy" onError={() => setBroken(true)} />
+      </div>
+    );
+  }
+  return (
+    <div className={`${className} cover--banner`} style={{ background: colorOf(item.slug) }}>
+      {item.banner && <img className="cover__banner" src={fileUrl(api, item.banner)} alt="" loading="lazy" />}
+    </div>
+  );
+}

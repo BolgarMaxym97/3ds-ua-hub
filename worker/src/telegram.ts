@@ -41,7 +41,9 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
   // One album: banner, icon, then the screenshots with their captions (Telegram takes up to 10).
   const shots = report.outputs?.shots ?? [];
   const captions = declaredShots(row).map((c) => c.caption);
-  const names = ["banner", "icon", ...shots.map((_, i) => `shot${i + 1}`)];
+  const web = report.outputs?.web ?? null;
+  const names = [...(web ? ["web"] : []), "banner", "icon", ...shots.map((_, i) => `shot${i + 1}`)];
+  const fileOf = (name: string) => (name === "web" && web ? `web.${web.type}` : `${name}.png`);
   const pictures = new FormData();
   pictures.append("chat_id", chat);
   pictures.append(
@@ -51,13 +53,14 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
         type: "photo",
         media: `attach://${name}`,
         ...(i === 0 ? { caption: `#${row.id} · ${meta.title}`.slice(0, 1000) } : {}),
-        ...(i >= 2 ? { caption: `Скріншот ${i - 1}${captions[i - 2] ? `: ${captions[i - 2]}` : ""}` } : {}),
+        ...(name.startsWith("shot") ? { caption: `Скріншот ${name.slice(4)}${captions[Number(name.slice(4)) - 1] ? `: ${captions[Number(name.slice(4)) - 1]}` : ""}` } : {}),
       })),
     ),
   );
   for (const name of names) {
-    const object = await env.FILES.get(outKey(row.id, `${name}.png`));
-    if (object) pictures.append(name, new Blob([await object.arrayBuffer()], { type: "image/png" }), `${name}.png`);
+    const object = await env.FILES.get(outKey(row.id, fileOf(name)));
+    const type = fileOf(name).endsWith(".jpg") ? "image/jpeg" : "image/png";
+    if (object) pictures.append(name, new Blob([await object.arrayBuffer()], { type }), fileOf(name));
   }
   await out.telegram("sendMediaGroup", pictures);
 

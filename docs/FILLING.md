@@ -105,6 +105,19 @@ npx wrangler r2 object put 3ds-ua-hub-files/super-mario-3d-land/icon.png  --file
 - **Якщо поки немає:** у SQL пиши `NULL` замість хешу, і застосунок покаже кольоровий квадрат
   з літерами.
 
+## 4б. Обкладинка для сайту (необов'язково)
+
+Застосунок її не використовує, лише сайт (каталог і сторінка перекладу). JPEG або PNG, кожна
+сторона 300–1600 px, до 1 МБ; для сайту досить 800 px по довшій стороні.
+
+```bash
+npx wrangler r2 object put 3ds-ua-hub-files/<slug>/web.jpg --file cover.jpg --content-type image/jpeg --remote
+```
+
+```sql
+UPDATE translations SET web_image_sha256 = '<sha256 cover.jpg>', web_image_type = 'jpg' WHERE slug = '<slug>';
+```
+
 ## 4а. Скріншоти (необов'язково)
 
 До 6 скріншотів перекладу в грі. На сторінці перекладу з'являється підказка `R Скріншоти`,

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { fileUrl, formatDate, type CatalogItem } from "../api";
-import { GameIcon } from "../components/GameIcon";
+import { Cover, GameIcon } from "../components/GameIcon";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
 import { Progress } from "./Catalog";
@@ -33,7 +33,9 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
       <BackLink />
       <div className="detail">
         <section className="detail__main">
-          {item.banner && <img className="banner" src={fileUrl(api, item.banner)} width={800} height={240} alt="" onError={(e) => (e.currentTarget.hidden = true)} />}
+          {!item.web_image && item.banner && (
+            <img className="banner" src={fileUrl(api, item.banner)} width={800} height={240} alt="" onError={(e) => (e.currentTarget.hidden = true)} />
+          )}
 
           <div className="detail__title">
             <GameIcon api={api} item={item} size={64} />
@@ -81,6 +83,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
         </section>
 
         <aside className="detail__side">
+          {item.web_image && <Cover api={api} item={item} className="detail__cover" />}
           <div className="panel">
             <h2>Як встановити</h2>
             <ol className="prose">

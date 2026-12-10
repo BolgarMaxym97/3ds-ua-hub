@@ -2,7 +2,7 @@
 // what is wrong before anything is sent.
 
 import { MAX_PATCH_BYTES } from "../../src/submission-form";
-import { checkContent, checkImage, IMAGES } from "../../src/validate/content";
+import { checkContent, checkImage, checkWebImage, IMAGES } from "../../src/validate/content";
 import { checkStructure, type Issue } from "../../src/validate/rules";
 import { readDirectory, ZipError } from "../../src/validate/zip";
 import { sha256 } from "./submissions";
@@ -48,6 +48,11 @@ export async function checkPatch(file: File): Promise<PatchCheck> {
 export async function checkPicture(kind: keyof typeof IMAGES, file: File, label?: string): Promise<{ issues: Issue[]; sha256: string; url: string }> {
   const buffer = await file.arrayBuffer();
   return { issues: checkImage(kind, new Uint8Array(buffer), label), sha256: await sha256(buffer), url: URL.createObjectURL(file) };
+}
+
+export async function checkWebPicture(file: File): Promise<{ issues: Issue[]; sha256: string; url: string }> {
+  const buffer = await file.arrayBuffer();
+  return { issues: checkWebImage(new Uint8Array(buffer)), sha256: await sha256(buffer), url: URL.createObjectURL(file) };
 }
 
 export function mb(bytes: number): string {

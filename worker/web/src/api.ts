@@ -29,6 +29,7 @@ export interface CatalogItem {
   installs: number;
   banner: FileRef | null;
   icon: FileRef | null;
+  web_image: FileRef | null; // box art for the website; older catalogs lack it
   screenshots: (FileRef & { caption: string | null })[];
   variants: Variant[];
 }

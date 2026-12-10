@@ -130,7 +130,7 @@ interface Shot {
   caption: string | null;
 }
 
-async function validating(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = []): Promise<string> {
+async function validating(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = [], web: Uint8Array | null = null): Promise<string> {
   const files: Record<string, Uint8Array> = { patch: PATCH, icon: ICON, banner: BANNER };
   const form = {
     turnstile: "t",
@@ -140,8 +140,10 @@ async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"
     variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
     files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
     shots: await Promise.all(shots.map(async (s) => ({ size: s.bytes.byteLength, sha256: await sha256(s.bytes), caption: s.caption }))),
+    web: web && { size: web.byteLength, sha256: await sha256(web) },
     ...extra,
   };
+  if (web) files.web = web;
   shots.forEach((s, i) => (files[`shot${i + 1}`] = s.bytes));
   const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
   const created = (await response.json()) as { id: string; token: string; error?: string };
@@ -233,9 +235,10 @@ describe("action routes", () => {
 
 // --- moderation: the Action passes it, the bot shows it, a button decides
 
-async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = []): Promise<string> {
-  const id = await validating(extra, version, shots);
-  const result = await deepCheck(PATCH, ICON, BANNER, shots.map((s) => s.bytes));
+async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = [], web: Uint8Array | null = null): Promise<string> {
+  const id = await validating(extra, version, shots, web);
+  const result = await deepCheck(PATCH, ICON, BANNER, shots.map((s) => s.bytes), web);
+  if (result.web) await signed("PUT", `/v1/submissions/${id}/action/out/web.${result.web.type}`, result.web.bytes);
   for (const [i, s] of result.shots.entries()) await signed("PUT", `/v1/submissions/${id}/action/out/shot${i + 1}.png`, s.bytes);
   for (const v of result.variants) await signed("PUT", `/v1/submissions/${id}/action/out/${v.tid}.zip`, v.bytes);
   await signed("PUT", `/v1/submissions/${id}/action/out/icon.png`, result.icon!.bytes);
@@ -250,6 +253,7 @@ async function reviewed(extra: Record<string, unknown> = {}, version = "1.0.0", 
     icon: { size: result.icon!.size, sha256: result.icon!.sha256 },
     banner: { size: result.banner!.size, sha256: result.banner!.sha256 },
     shots: result.shots.map(({ size, sha256 }) => ({ size, sha256 })),
+    web: result.web && { size: result.web.size, sha256: result.web.sha256, type: result.web.type },
   });
   expect((await signed("POST", `/v1/submissions/${id}/verdict`, verdict)).status).toBe(200);
   return id;
@@ -461,5 +465,79 @@ describe("screenshots", () => {
     await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.2.0", [shot("new")])}`);
     expect(await count()).toBe(1);
     expect(await env.FILES.head(`${slug}/shots/2.png`)).toBeNull();
+  });
+});
+
+describe("the website's picture", () => {
+  // A JPEG's structure as the check reads it (the pixels are never decoded): SOI, APP0, an EXIF
+  // block with a GPS tag, a comment, the frame header, a scan, EOI.
+  function jpeg(width: number, height: number): Uint8Array {
+    const seg = (marker: number, body: Uint8Array) => {
+      const out = new Uint8Array(4 + body.byteLength);
+      out.set([0xff, marker, (body.byteLength + 2) >> 8, (body.byteLength + 2) & 0xff]);
+      out.set(body, 4);
+      return out;
+    };
+    const parts = [
+      new Uint8Array([0xff, 0xd8]),
+      seg(0xe0, bytes("JFIF\0\x01\x01\0\0\x01\0\x01\0\0")),
+      seg(0xe1, bytes("Exif\0\0GPSLatitude 50.45")),
+      seg(0xfe, bytes("made by someone")),
+      seg(0xc0, new Uint8Array([8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0])),
+      seg(0xda, new Uint8Array([1, 1, 0, 0, 63, 0])),
+      new Uint8Array([0x12, 0x34, 0x56, 0xff, 0x00, 0x78]),
+      new Uint8Array([0xff, 0xd9]),
+    ];
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.byteLength;
+    }
+    return out;
+  }
+
+  it("reads a JPEG's size and refuses a tiny one", async () => {
+    const { pictureInfo, checkWebImage } = await import("../src/validate/content");
+    expect(pictureInfo(jpeg(600, 533))).toEqual({ type: "jpg", width: 600, height: 533 });
+    expect(pictureInfo(png(400, 480))).toEqual({ type: "png", width: 400, height: 480 });
+    expect(checkWebImage(jpeg(200, 200))[0].code).toBe("IMAGE_SIZE");
+    expect(checkWebImage(bytes("GIF89a"))[0].code).toBe("NOT_PICTURE");
+  });
+
+  it("strips a JPEG's metadata and publishes it next to the banner", async () => {
+    const id = await reviewed({}, "1.0.0", [], jpeg(600, 533));
+    const media = JSON.parse((tg.find((c) => c.method === "sendMediaGroup")!.body as FormData).get("media") as string) as { media: string }[];
+    expect(media[0].media).toBe("attach://web");
+
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const stored = new Uint8Array(await (await env.FILES.get(`${slug}/web.jpg`))!.arrayBuffer());
+    const text = new TextDecoder("latin1").decode(stored);
+    expect(text).not.toContain("GPSLatitude");
+    expect(text).not.toContain("made by someone");
+    expect(text).toContain("JFIF");
+
+    const catalog = (await (await SELF.fetch(`${BASE}/v1/catalog`)).json()) as { items: { slug: string; web_image: { key: string; sha256: string } | null }[] };
+    const item = catalog.items.find((i) => i.slug === slug)!;
+    expect(item.web_image).toEqual({ key: `${slug}/web.jpg`, sha256: await sha256(stored) });
+    const served = await SELF.fetch(`${BASE}/v1/f/${slug}/web.jpg`);
+    expect(served.headers.get("Content-Type")).toBe("image/jpeg");
+  });
+
+  it("an update with a PNG replaces the JPEG; one without keeps it", async () => {
+    const id = await reviewed({}, "1.0.0", [], jpeg(600, 533));
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const token = lastToken;
+    const type = async () => (await env.DB.prepare("SELECT web_image_type AS t FROM translations WHERE slug = ?").bind(slug).first<{ t: string }>())!.t;
+
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0")}`);
+    expect(await type()).toBe("jpg");
+
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.2.0", [], png(400, 480))}`);
+    expect(await type()).toBe("png");
+    expect(await env.FILES.head(`${slug}/web.png`)).not.toBeNull();
+    expect(await env.FILES.head(`${slug}/web.jpg`)).toBeNull();
   });
 });

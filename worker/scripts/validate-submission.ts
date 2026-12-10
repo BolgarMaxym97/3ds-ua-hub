@@ -46,7 +46,9 @@ async function main(): Promise<void> {
   const info = (await (await call("GET", `${base}/action`)).json()) as {
     files: Record<"patch" | "icon" | "banner", { size: number; sha256: string }>;
     shots?: { size: number; sha256: string }[];
+    web?: { size: number; sha256: string } | null;
   };
+  const web = info.web ? await download("web", info.web) : null;
   const [patch, icon, banner, ...shots] = await Promise.all([
     download("patch", info.files.patch),
     download("icon", info.files.icon),
@@ -54,7 +56,7 @@ async function main(): Promise<void> {
     ...(info.shots ?? []).map((s, i) => download(`shot${i + 1}`, s)),
   ]);
 
-  const result: DeepResult = await deepCheck(patch, icon, banner, shots);
+  const result: DeepResult = await deepCheck(patch, icon, banner, shots, web);
   for (const issue of result.issues) console.log(`${issue.level} ${issue.code}: ${issue.message}`);
 
   if (result.ok) {
@@ -62,6 +64,7 @@ async function main(): Promise<void> {
     await upload("icon.png", result.icon!.bytes);
     await upload("banner.png", result.banner!.bytes);
     for (const [i, shot] of result.shots.entries()) await upload(`shot${i + 1}.png`, shot.bytes);
+    if (result.web) await upload(`web.${result.web.type}`, result.web.bytes);
     await upload("filelist.txt", new TextEncoder().encode(result.filelist));
   }
   const status = await verdict({
@@ -73,6 +76,7 @@ async function main(): Promise<void> {
     icon: result.icon && { size: result.icon.size, sha256: result.icon.sha256 },
     banner: result.banner && { size: result.banner.size, sha256: result.banner.sha256 },
     shots: result.shots.map(({ size, sha256 }) => ({ size, sha256 })),
+    web: result.web && { size: result.web.size, sha256: result.web.sha256, type: result.web.type },
   });
   console.log(`${id}: ${status}`);
   console.log(result.tree);
@@ -91,6 +95,7 @@ main().catch(async (e: unknown) => {
       icon: null,
       banner: null,
       shots: [],
+      web: null,
     });
   } catch {
     /* the Cron marks it failed later */

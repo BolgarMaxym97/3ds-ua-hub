@@ -25,6 +25,8 @@ interface TranslationRow {
   min_app: string | null;
   banner_sha256: string | null;
   icon_sha256: string | null;
+  web_image_sha256: string | null;
+  web_image_type: "jpg" | "png" | null;
   updated_at: string;
 }
 
@@ -57,7 +59,7 @@ export async function buildCatalog(db: D1Database): Promise<string> {
   const [translations, variants, installs, screenshots] = await db.batch([
     db.prepare(
       `SELECT slug, title, kind, version, released_at, description, changelog, authors, authors_url,
-              text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, updated_at
+              text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, web_image_sha256, web_image_type, updated_at
        FROM translations WHERE published = 1 ORDER BY updated_at DESC, slug`,
     ),
     db.prepare(
@@ -111,6 +113,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     installs: counts.get(t.slug) ?? 0,
     banner: t.banner_sha256 === null ? null : { key: `${t.slug}/banner.png`, sha256: t.banner_sha256 },
     icon: t.icon_sha256 === null ? null : { key: `${t.slug}/icon.png`, sha256: t.icon_sha256 },
+    // the website's picture (box art); the app does not use it
+    web_image: t.web_image_sha256 === null || t.web_image_type === null ? null : { key: `${t.slug}/web.${t.web_image_type}`, sha256: t.web_image_sha256 },
     // both screens of the game in one PNG, 400x480; the app shows them on R from the page
     screenshots: (shots.get(t.slug) ?? []).map((s) => ({
       key: `${t.slug}/shots/${s.position}.png`,

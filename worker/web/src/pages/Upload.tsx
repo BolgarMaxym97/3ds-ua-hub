@@ -4,7 +4,7 @@ import {
   type FieldError, type Part, type Region, type SubmissionMeta, type UploadPart,
 } from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
-import { checkPatch, checkPicture, mb, type PatchCheck } from "../checkFiles";
+import { checkPatch, checkPicture, checkWebPicture, mb, type PatchCheck } from "../checkFiles";
 import type { ContactReason } from "../components/ContactModal";
 import { Link } from "../router";
 import { fetchCatalog, type CatalogItem } from "../api";
@@ -37,6 +37,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [icon, setIcon] = useState<Picked<PictureCheck> | null>(null);
   const [banner, setBanner] = useState<Picked<PictureCheck> | null>(null);
   const [shots, setShots] = useState<ShotPick[]>([]);
+  const [web, setWeb] = useState<Picked<PictureCheck> | null>(null);
   const [regions, setRegions] = useState<Record<string, Region | "">>({});
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
@@ -118,9 +119,21 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     ...(captionProblem(s.caption.trim()) ? [{ level: "error" as const, code: "CAPTION", message: `Скріншот ${i + 1}: ${captionProblem(s.caption.trim())}` }] : []),
   ]);
 
-  const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? []), ...shotIssues];
+  const pickWeb = async (file: File) => {
+    setWeb({ file, check: null });
+    const check = await checkWebPicture(file);
+    setWeb((old) => (old?.file === file ? { file, check } : old));
+  };
+
+  const issues: Issue[] = [
+    ...(patch?.check?.issues ?? []),
+    ...(icon?.check?.issues ?? []),
+    ...(banner?.check?.issues ?? []),
+    ...(web?.check?.issues ?? []),
+    ...shotIssues,
+  ];
   const filesReady =
-    !!patch?.check && !!icon?.check && !!banner?.check && shots.every((s) => s.check) && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
+    !!patch?.check && !!icon?.check && !!banner?.check && (!web || !!web.check) && shots.every((s) => s.check) && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
   // code.ips is made for one build of the game's code: then the version must be said, 0 included.
   const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
   const versionOk = (tid: string) => {
@@ -161,6 +174,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
         banner: { size: banner.file.size, sha256: banner.check.sha256 },
       },
       shots: shots.map((s) => ({ size: s.file.size, sha256: s.check!.sha256, caption: s.caption.trim() || null })),
+      web: web?.check ? { size: web.file.size, sha256: web.check.sha256 } : null,
     };
   };
 
@@ -254,7 +268,15 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             <Drop label="Банер 400×120" accept="image/png" picked={banner?.file} onPick={(f) => pick("banner", f)}>
               {banner?.check && <img src={banner.check.url} alt="Банер" className="drop__banner" />}
             </Drop>
+            <Drop label="Обкладинка для сайту · необов'язково" accept="image/jpeg,image/png" picked={web?.file} onPick={(f) => void pickWeb(f)}>
+              {web?.check ? <img src={web.check.url} alt="Обкладинка" className="drop__cover" /> : <span className="small muted">JPEG або PNG, 300–1600 px, до 1 МБ</span>}
+            </Drop>
           </div>
+          {web && (
+            <button type="button" className="link-like small drop__clear" onClick={() => setWeb(null)}>
+              Прибрати обкладинку
+            </button>
+          )}
 
           <fieldset className="shot-picks">
             <legend>
@@ -467,7 +489,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
         <Send
           api={api}
           siteKey={gate.turnstile}
-          files={[["icon", icon!.file], ["banner", banner!.file], ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ["patch", patch!.file]]}
+          files={[["icon", icon!.file], ["banner", banner!.file], ...(web ? [["web", web.file] as [UploadPart, File]] : []), ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ["patch", patch!.file]]}
           body={toSend()!}
           onBack={() => setStep(3)}
           onContact={onContact}

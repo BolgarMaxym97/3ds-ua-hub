@@ -54,6 +54,7 @@ export interface NewSubmission {
   variants: SubmissionVariant[];
   files: Record<Part, { size: number; sha256: string }>;
   shots: { size: number; sha256: string; caption: string | null }[];
+  web: { size: number; sha256: string } | null;
 }
 
 export function createSubmission(api: string, body: NewSubmission) {

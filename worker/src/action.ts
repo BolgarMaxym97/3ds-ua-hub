@@ -12,10 +12,10 @@ import type { Outbound } from "./outbound";
 import { notifyModerator } from "./telegram";
 import { MAX_PATCH_BYTES, MAX_SHOTS, PART_LIMITS, PARTS, type SubmissionVariant, type UploadPart } from "./submission-form";
 import { declaredShots, fail, incomingKey, json, notAllowed, removeIncoming, type Report, type SubmissionRow } from "./submissions";
-import { IMAGES } from "./validate/content";
+import { IMAGES, WEB_IMAGE } from "./validate/content";
 import type { Issue } from "./validate/rules";
 
-const ROUTE = /^\/v1\/submissions\/([0-9a-f]{16})\/(?:action(?:\/(patch|icon|banner|shot[1-6]|out\/([0-9A-F]{16}\.zip|icon\.png|banner\.png|shot[1-6]\.png|filelist\.txt)))?|(verdict))$/;
+const ROUTE = /^\/v1\/submissions\/([0-9a-f]{16})\/(?:action(?:\/(patch|icon|banner|shot[1-6]|web|out\/([0-9A-F]{16}\.zip|icon\.png|banner\.png|shot[1-6]\.png|web\.(?:jpg|png)|filelist\.txt)))?|(verdict))$/;
 const MAX_VERDICT_BYTES = 64 * 1024;
 
 export function outKey(id: string, name: string): string {
@@ -26,6 +26,7 @@ function outLimit(name: string): number {
   if (name.endsWith(".zip")) return MAX_PATCH_BYTES + MAX_PATCH_BYTES / 4; // rebuilt, can come out a little larger
   if (name === "filelist.txt") return 1024 * 1024;
   if (name.startsWith("shot")) return IMAGES.shot.maxBytes;
+  if (name.startsWith("web.")) return WEB_IMAGE.maxBytes;
   return name === "icon.png" ? PART_LIMITS.icon : PART_LIMITS.banner;
 }
 
@@ -48,6 +49,7 @@ export async function handleAction(request: Request, env: Env, ctx: ExecutionCon
     variants: JSON.parse(row.variants_json) as SubmissionVariant[],
     files: Object.fromEntries(PARTS.map((p) => [p, { size: row[`${p}_size`], sha256: row[`${p}_sha256`] }])),
     shots: declaredShots(row).map(({ size, sha256 }) => ({ size, sha256 })),
+    web: row.web_size ? { size: row.web_size, sha256: row.web_sha256 } : null,
   });
 }
 
@@ -77,6 +79,7 @@ interface Verdict {
   icon: { size: number; sha256: string } | null;
   banner: { size: number; sha256: string } | null;
   shots: { size: number; sha256: string }[];
+  web: { size: number; sha256: string; type: "jpg" | "png" } | null;
 }
 
 async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, out: Outbound, row: SubmissionRow): Promise<Response> {
@@ -93,7 +96,7 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
   if (verdict.ok) {
     const missing = await checkOutputs(env, row, verdict);
     if (missing) return fail(409, "OUTPUTS", missing);
-    report.outputs = { variants: verdict.variants, icon: verdict.icon!, banner: verdict.banner!, shots: verdict.shots };
+    report.outputs = { variants: verdict.variants, icon: verdict.icon!, banner: verdict.banner!, shots: verdict.shots, web: verdict.web };
     await env.DB.prepare(
       `UPDATE submissions SET status = 'review', report_json = ?, expires_at = NULL,
               updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = 'validating'`,
@@ -122,11 +125,13 @@ async function checkOutputs(env: Env, row: SubmissionRow, verdict: Verdict): Pro
   if (verdict.variants.map((v) => v.tid).sort().join() !== declared) return "games differ from the form";
   if (!verdict.icon || !verdict.banner) return "pictures missing";
   if (verdict.shots.length !== declaredShots(row).length) return "screenshots differ from the form";
+  if (Boolean(verdict.web) !== Boolean(row.web_size)) return "website picture differs from the form";
   const expected = [
     ...verdict.variants.map((v) => ({ name: `${v.tid}.zip`, ...v })),
     { name: "icon.png", ...verdict.icon },
     { name: "banner.png", ...verdict.banner },
     ...verdict.shots.map((s, i) => ({ name: `shot${i + 1}.png`, ...s })),
+    ...(verdict.web ? [{ name: `web.${verdict.web.type}`, size: verdict.web.size, sha256: verdict.web.sha256 }] : []),
   ];
   for (const file of expected) {
     const head = await env.FILES.head(outKey(row.id, file.name));
@@ -177,6 +182,11 @@ function parseVerdict(text: string): Verdict | null {
     icon: file(raw.icon),
     banner: file(raw.banner),
     shots: shots as Verdict["shots"],
+    web: (() => {
+      const w = raw.web as { type?: unknown } | null | undefined;
+      const f = file(w);
+      return f && (w?.type === "jpg" || w?.type === "png") ? { ...f, type: w.type } : null;
+    })(),
   };
 }
 

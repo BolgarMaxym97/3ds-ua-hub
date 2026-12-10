@@ -4,7 +4,7 @@
 // Pure code on bytes, so the tests run it as it is.
 
 import { unzlibSync, zipSync, type Zippable } from "fflate";
-import { checkContent, checkImage, crc32, IMAGES, unpack } from "./content";
+import { checkContent, checkImage, checkWebImage, crc32, IMAGES, pictureInfo, unpack, WEB_IMAGE } from "./content";
 import { checkStructure, type Issue, type PatchTitle } from "./rules";
 import { readDirectory, ZipError } from "./zip";
 
@@ -22,13 +22,20 @@ export interface DeepResult {
   icon: Output | null;
   banner: Output | null;
   shots: Output[]; // cleaned, in order; only when all of them are good
+  web: (Output & { type: "jpg" | "png" }) | null; // the website's picture, cleaned; null without one
   tree: string; // for the moderator's message, at most TREE_MAX characters
   filelist: string; // every file: path, size, sha256
 }
 
 export const TREE_MAX = 3500;
 
-export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uint8Array, shots: Uint8Array[] = []): Promise<DeepResult> {
+export async function deepCheck(
+  patch: Uint8Array,
+  icon: Uint8Array,
+  banner: Uint8Array,
+  shots: Uint8Array[] = [],
+  web: Uint8Array | null = null,
+): Promise<DeepResult> {
   const result: DeepResult = {
     ok: false,
     issues: [],
@@ -37,6 +44,7 @@ export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uin
     icon: null,
     banner: null,
     shots: [],
+    web: null,
     tree: "",
     filelist: "",
   };
@@ -75,6 +83,14 @@ export async function deepCheck(patch: Uint8Array, icon: Uint8Array, banner: Uin
     result.issues.push(...issues);
     if (png instanceof Uint8Array) result.shots.push(await output(png));
   }
+  if (web) {
+    const issues = checkWebImage(web);
+    const type = pictureInfo(web)?.type;
+    const clean = issues.length > 0 ? null : type === "png" ? decodePng(web) : cleanJpeg(web);
+    if (typeof clean === "string") issues.push({ level: "error", code: "BROKEN_IMAGE", message: `${WEB_IMAGE.label}: ${clean}.` });
+    result.issues.push(...issues);
+    if (clean instanceof Uint8Array && type) result.web = { ...(await output(clean)), type };
+  }
 
   if (result.issues.some((i) => i.level === "error")) return result;
 
@@ -101,6 +117,50 @@ async function output(bytes: Uint8Array): Promise<Output> {
 export async function sha256(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --- JPEG: the segments up to the image data must chain up to a frame header and a scan, and the
+// data must end with EOI. Returns the same picture without metadata - EXIF (camera, GPS), XMP,
+// Photoshop blocks, comments: only APP0 (JFIF), an ICC colour profile, and what decoding needs -
+// or why it is broken. The pixels are not decoded: the browser that shows it does that.
+
+export function cleanJpeg(bytes: Uint8Array): Uint8Array | string {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return "це не JPEG";
+  const kept: Uint8Array[] = [bytes.subarray(0, 2)];
+  let at = 2;
+  let frame = false;
+  while (at + 4 <= bytes.byteLength) {
+    if (bytes[at] !== 0xff) return "пошкоджена структура файлу";
+    const marker = bytes[at + 1];
+    if (marker === 0xff) {
+      at++;
+      continue;
+    }
+    const length = (bytes[at + 2] << 8) | bytes[at + 3];
+    if (length < 2 || at + 2 + length > bytes.byteLength) return "файл обрізаний";
+    const segment = bytes.subarray(at, at + 2 + length);
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) frame = true;
+    if (marker === 0xda) {
+      if (!frame) return "немає заголовка кадру";
+      // the scan and everything after it (more scans in a progressive JPEG) up to EOI
+      let end = bytes.byteLength;
+      while (end > at && bytes[end - 1] !== 0xd9) end--;
+      if (end - at < 4 || bytes[end - 2] !== 0xff) return "файл обрізаний (немає кінця зображення)";
+      kept.push(bytes.subarray(at, end));
+      const out = new Uint8Array(kept.reduce((n, k) => n + k.byteLength, 0));
+      let p = 0;
+      for (const k of kept) {
+        out.set(k, p);
+        p += k.byteLength;
+      }
+      return out;
+    }
+    const isApp = marker >= 0xe0 && marker <= 0xef;
+    const icc = marker === 0xe2 && String.fromCharCode(...segment.subarray(4, 15)) === "ICC_PROFILE";
+    if ((!isApp || marker === 0xe0 || icc) && marker !== 0xfe) kept.push(segment);
+    at += 2 + length;
+  }
+  return "немає даних зображення";
 }
 
 // --- PNG: every chunk's CRC, the image data inflated to exactly the size its header promises.

@@ -19,6 +19,10 @@ export type Decision = { ok: true; slug: string } | { ok: false; message: string
 
 // The catalog's file key for each game: <slug>/patch/<version>/<region>.zip, a letter added when
 // two games share a region (files.ts allows [a-z]+ there).
+export function webImageKey(slug: string, type: "jpg" | "png"): string {
+  return `${slug}/web.${type}`;
+}
+
 // Where the catalog keeps a translation's screenshot (docs/FILLING.md, migrations/0005).
 export function shotKey(slug: string, position: number): string {
   return `${slug}/shots/${position}.png`;
@@ -38,9 +42,9 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   if (row.status !== "review") return { ok: false, message: `Заявка вже в статусі ${row.status}.` };
   const report = JSON.parse(row.report_json ?? "{}") as Report;
   if (!report.outputs) return { ok: false, message: "Немає результатів перевірки." };
-  const existing = await env.DB.prepare("SELECT owner_token_hash FROM translations WHERE slug = ?")
+  const existing = await env.DB.prepare("SELECT owner_token_hash, web_image_type FROM translations WHERE slug = ?")
     .bind(row.slug)
-    .first<{ owner_token_hash: string | null }>();
+    .first<{ owner_token_hash: string | null; web_image_type: "jpg" | "png" | null }>();
   if (row.kind === "new" && existing) return { ok: false, message: `Переклад ${row.slug} уже є в каталозі.` };
   // An update was sent with the owner's token; the moderator acts on the translation as it is now.
   if (row.kind === "update" && existing?.owner_token_hash !== row.token_hash) {
@@ -58,6 +62,8 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   // Screenshots, when the submission brought any, replace all the old ones; an update without them
   // keeps what the translation had.
   const shots = report.outputs.shots ?? [];
+  // The website's picture, like the screenshots: a new one replaces the old, none keeps it.
+  const web = report.outputs.web ?? null;
   const captions = declaredShots(row).map((s) => s.caption);
   const oldShots =
     shots.length > 0 && row.kind === "update"
@@ -69,6 +75,7 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
     { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
     ...shots.map((s, i) => ({ from: outKey(row.id, `shot${i + 1}.png`), to: shotKey(row.slug, i + 1), file: s, type: "image/png" })),
+    ...(web ? [{ from: outKey(row.id, `web.${web.type}`), to: webImageKey(row.slug, web.type), file: web, type: web.type === "jpg" ? "image/jpeg" : "image/png" }] : []),
   ];
   for (const c of copies) {
     if (!c.file) return { ok: false, message: `Немає ${c.from}.` };
@@ -113,6 +120,7 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
       report.outputs.banner.sha256, report.outputs.icon.sha256, row.token_hash,
     ),
+    ...(web ? [env.DB.prepare("UPDATE translations SET web_image_sha256 = ?, web_image_type = ? WHERE slug = ?").bind(web.sha256, web.type, row.slug)] : []),
     ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),
     ...variantRows,
     ...(shots.length > 0
@@ -137,6 +145,8 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   const stale = [
     ...old.map((v) => v.file_key).filter((key) => !keys.includes(key)),
     ...oldShots.filter((p) => p > shots.length).map((p) => shotKey(row.slug, p)),
+    // a JPEG that became a PNG, or back
+    ...(web && existing?.web_image_type && existing.web_image_type !== web.type ? [webImageKey(row.slug, existing.web_image_type)] : []),
   ];
   if (stale.length > 0) await env.FILES.delete(stale);
 
