@@ -265,7 +265,6 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
               Releases. Файл лишається у вас, застосунок отримує його через Hub
             </Rule>
             <Rule ok>Посилання має одразу віддавати файл. Не змінюйте файл за ним після публікації: для нової версії надішліть оновлення</Rule>
-            <Rule>Заборонено: комерційні ігри, чужі програми без дозволу автора</Rule>
           </ul>
           <p className="small muted">
             Перекладаєте з ШІ? Є <Link href="/3ds/translators">скіли для агента</Link>: від дампу гри до готового патча.
