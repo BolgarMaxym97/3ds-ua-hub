@@ -78,7 +78,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
       const check = await checkPatch(file);
       setPatch({ file, check });
       setRegions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? ""])));
-      setVersions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? "0"])));
+      setVersions((old) => Object.fromEntries(check.tids.map((tid) => [tid, old[tid] ?? ""])));
     } else {
       const set = part === "icon" ? setIcon : setBanner;
       set({ file, check: null });
@@ -89,7 +89,13 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const issues: Issue[] = [...(patch?.check?.issues ?? []), ...(icon?.check?.issues ?? []), ...(banner?.check?.issues ?? [])];
   const filesReady =
     !!patch?.check && !!icon?.check && !!banner?.check && patch.check.tids.length > 0 && !issues.some((i) => i.level === "error");
-  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && parseGameVersion(versions[tid]) !== null);
+  // code.ips is made for one build of the game's code: then the version must be said, 0 included.
+  const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
+  const versionOk = (tid: string) => {
+    const v = parseGameVersion(versions[tid]);
+    return v !== false && !(needsVersion && v === null);
+  };
+  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid));
 
   const change = (field: keyof MetaFields, value: string) => {
     setMeta((old) => ({ ...old, [field]: value }));
@@ -104,7 +110,11 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     textures_pct: meta.textures_pct === "" ? null : Number(meta.textures_pct),
   });
 
-  const variants = () => (patch?.check?.tids ?? []).map((tid) => ({ tid, region: regions[tid] as Region, game_version: parseGameVersion(versions[tid]) ?? 0 }));
+  const variants = () =>
+    (patch?.check?.tids ?? []).map((tid) => {
+      const version = parseGameVersion(versions[tid]);
+      return { tid, region: regions[tid] as Region, game_version: version === false ? null : version };
+    });
 
   const toSend = () => {
     if (!patch?.check || !icon?.check || !banner?.check) return null;
@@ -254,16 +264,26 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                         ))}
                       </select>
                     </label>
-                    <label className={parseGameVersion(versions[tid]) === null ? "regions__version regions__version--bad" : "regions__version"}>
+                    <label className={versionOk(tid) ? "regions__version" : "regions__version regions__version--bad"}>
                       <span className="small muted">Оновлення гри</span>
-                      <input className="mono" value={versions[tid] ?? "0"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
+                      <input className="mono" value={versions[tid] ?? ""} placeholder={needsVersion ? "0 / 1.1.0" : "будь-яка"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
                     </label>
                   </div>
                 </div>
               ))}
               <p className="small muted">
-                Версія оновлення гри, під яку зроблено патч: <b>0</b> — гра без оновлень. Інакше — як показує FBI → Titles → оновлення гри (0004000E…)
-                → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть поставити патч на іншу версію: так code.ips не зламає гру.
+                {needsVersion ? (
+                  <>
+                    В архіві є <b>code.ips</b>, а він зроблений під конкретну версію коду гри, тож вкажіть її: <b>0</b> — гра без оновлень, інакше —
+                    як показує FBI → Titles → оновлення гри (0004000E…) → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть
+                    поставити патч на іншу версію: так code.ips не зламає гру.
+                  </>
+                ) : (
+                  <>
+                    Без code.ips версія гри зазвичай не важлива: лишіть порожнім, і переклад стане на будь-яку. Вкажіть версію (<b>0</b> — без оновлень,
+                    або як у FBI, напр. <span className="mono">1.1.0</span>), лише якщо файли зроблено під конкретне оновлення гри.
+                  </>
+                )}
               </p>
             </fieldset>
           )}

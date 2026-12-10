@@ -206,14 +206,16 @@ describe("submissions", () => {
 describe("game version", () => {
   it("reads 0, the number, or the version FBI shows", async () => {
     const { parseGameVersion, formatGameVersion } = await import("../src/submission-form");
-    expect(parseGameVersion(undefined)).toBe(0);
+    expect(parseGameVersion(undefined)).toBeNull(); // any version
+    expect(parseGameVersion(" ")).toBeNull();
     expect(parseGameVersion("0")).toBe(0);
     expect(parseGameVersion("1.1.0")).toBe(1040);
     expect(parseGameVersion("v2.0.3")).toBe(2051);
     expect(parseGameVersion(1040)).toBe(1040);
-    expect(parseGameVersion("1.1")).toBeNull();
-    expect(parseGameVersion("1.99.0")).toBeNull();
+    expect(parseGameVersion("1.1")).toBe(false);
+    expect(parseGameVersion("1.99.0")).toBe(false);
     expect(formatGameVersion(1040)).toBe("v1.1.0");
     expect(formatGameVersion(0)).toBe("без оновлень");
+    expect(formatGameVersion(null)).toBe("будь-яка версія");
   });
 });

@@ -81,11 +81,11 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     const same = byTid.get(v.tid);
     return same
       ? env.DB.prepare("UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ? WHERE id = ?").bind(
-          v.region, v.game_version ?? 0, keys[i], file.size, file.sha256, same.id,
+          v.region, v.game_version ?? null, keys[i], file.size, file.sha256, same.id,
         )
       : env.DB.prepare(
           "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ).bind(row.slug, v.region, v.tid, v.game_version ?? 0, keys[i], file.size, file.sha256);
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256);
   });
   const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
 

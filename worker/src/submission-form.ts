@@ -22,23 +22,26 @@ export interface SubmissionVariant {
   tid: string;
   region: Region;
   // The game's update the patch is made for, as the app compares it (AM format: v1.1.0 = 1040);
-  // 0: the game without updates.
-  game_version: number;
+  // 0: only the game without updates; null: any version - what a patch without code.ips needs.
+  game_version: number | null;
 }
 
-// "0", "1.1.0" as FBI shows it, or the number itself -> the AM number; null when it is none of these.
-export function parseGameVersion(value: unknown): number | null {
-  if (value === undefined || value === null || value === "") return 0;
-  if (typeof value === "number") return Number.isInteger(value) && value >= 0 && value <= 0xffff ? value : null;
-  if (typeof value !== "string") return null;
+// Empty -> null (any version); "0", "1.1.0" as FBI shows it, or the number itself -> the AM number;
+// false when it is none of these.
+export function parseGameVersion(value: unknown): number | null | false {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") return Number.isInteger(value) && value >= 0 && value <= 0xffff ? value : false;
+  if (typeof value !== "string") return false;
   const text = value.trim().replace(/^v/i, "");
+  if (text === "") return null;
   if (/^\d{1,5}$/.test(text)) return parseGameVersion(Number(text));
   const m = /^(\d{1,2})\.(\d{1,2})\.(\d{1,2})$/.exec(text);
-  if (!m || Number(m[2]) > 63 || Number(m[3]) > 15) return null;
+  if (!m || Number(m[2]) > 63 || Number(m[3]) > 15) return false;
   return Number(m[1]) * 1024 + Number(m[2]) * 16 + Number(m[3]);
 }
 
-export function formatGameVersion(n: number): string {
+export function formatGameVersion(n: number | null): string {
+  if (n === null) return "будь-яка версія";
   return n === 0 ? "без оновлень" : `v${n >> 10}.${(n >> 4) & 63}.${n & 15}`;
 }
 
@@ -147,7 +150,7 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
     if (!APP_TID.test(tid)) add("variants", `${tid || "TID"}: це не звичайна гра 3DS.`);
     else if (seen.has(tid)) add("variants", `${tid} вказано двічі.`);
     else if (!REGIONS.includes(region)) add("variants", `${tid}: виберіть регіон гри.`);
-    else if (gameVersion === null) add("variants", `${tid}: версія оновлення — 0 або як у FBI, напр. 1.1.0.`);
+    else if (gameVersion === false) add("variants", `${tid}: версія оновлення — порожньо, 0 або як у FBI, напр. 1.1.0.`);
     else variants.push({ tid, region, game_version: gameVersion });
     seen.add(tid);
   }

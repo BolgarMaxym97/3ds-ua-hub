@@ -128,13 +128,13 @@ let lastToken = "";
 async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"): Promise<string> {
   const files = { patch: PATCH, icon: ICON, banner: BANNER };
   const form = {
-    ...extra,
     turnstile: "t",
     agree: true,
     email: "author@example.com",
     meta: { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version, authors: "Хтось", description: "Перекладено всю гру повністю." },
     variants: [{ tid: TID, region: "EUR", game_version: "1.1.0" }],
     files: Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, v]) => [k, { size: v.byteLength, sha256: await sha256(v) }]))),
+    ...extra,
   };
   const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
   const created = (await response.json()) as { id: string; token: string; error?: string };
@@ -320,6 +320,15 @@ describe("moderation", () => {
     expect(row?.reject_reason).toContain("файли гри");
     expect(await env.FILES.head(incomingKey(id, "patch"))).toBeNull();
     expect(mails.at(-1)).toContain("відхилено");
+  });
+
+  it("leaves the game version open when the author leaves it empty", async () => {
+    const id = await reviewed({ variants: [{ tid: TID, region: "EUR", game_version: "" }] });
+    expect((tg[1].body as { text: string }).text).toContain("гра будь-яка версія");
+    await tap(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>();
+    const v = await env.DB.prepare("SELECT game_version FROM variants WHERE slug = ?").bind(row!.slug).first();
+    expect(v).toEqual({ game_version: null }); // the app installs it on any update of the game
   });
 
   it("names two games of one region apart in the catalog", () => {
