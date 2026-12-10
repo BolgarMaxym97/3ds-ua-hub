@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  captionProblem, checkForm, MAX_CAPTION, MAX_SHOTS, parseGameVersion, PART_LIMITS, REGIONS,
+  captionProblem, checkForm, MAX_CAPTION, MAX_QR_URL, MAX_SHOTS, parseGameVersion, PART_LIMITS, qrUrlProblem, REGIONS,
   type FieldError, type Part, type Region, type SubmissionMeta, type UploadPart,
 } from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
@@ -40,6 +40,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [web, setWeb] = useState<Picked<PictureCheck> | null>(null);
   const [regions, setRegions] = useState<Record<string, Region | "">>({});
   const [versions, setVersions] = useState<Record<string, string>>({});
+  const [qrUrls, setQrUrls] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<FieldError[]>([]);
@@ -140,7 +141,8 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     const v = parseGameVersion(versions[tid]);
     return v !== false && !(needsVersion && v === null);
   };
-  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid));
+  const qrProblem = (tid: string) => qrUrlProblem((qrUrls[tid] ?? "").trim());
+  const regionsReady = filesReady && patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid) && !qrProblem(tid));
 
   const change = (field: keyof MetaFields, value: string) => {
     setMeta((old) => ({ ...old, [field]: value }));
@@ -158,7 +160,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const variants = () =>
     (patch?.check?.tids ?? []).map((tid) => {
       const version = parseGameVersion(versions[tid]);
-      return { tid, region: regions[tid] as Region, game_version: version === false ? null : version };
+      return { tid, region: regions[tid] as Region, game_version: version === false ? null : version, qr_url: (qrUrls[tid] ?? "").trim() || null };
     });
 
   const toSend = () => {
@@ -358,7 +360,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
 
           {filesReady && (
             <fieldset className="regions">
-              <legend>Регіон і версія кожної гри</legend>
+              <legend>Кожна гра в архіві</legend>
               {patch!.check!.tids.map((tid) => (
                 <div key={tid} className="regions__row">
                   <span className="mono">{tid}</span>
@@ -379,6 +381,18 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                       <input className="mono" value={versions[tid] ?? ""} placeholder={needsVersion ? "0 / 1.1.0" : "будь-яка"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
                     </label>
                   </div>
+                  <label className={qrProblem(tid) ? "regions__qr regions__qr--bad" : "regions__qr"}>
+                    <span className="small muted">Сторінка гри для QR (hShop) · необов'язково</span>
+                    <input
+                      className="mono"
+                      type="url"
+                      value={qrUrls[tid] ?? ""}
+                      placeholder="https://…"
+                      maxLength={MAX_QR_URL}
+                      onChange={(e) => setQrUrls({ ...qrUrls, [tid]: e.target.value })}
+                    />
+                    {qrProblem(tid) && <span className="field__error">{qrProblem(tid)}</span>}
+                  </label>
                 </div>
               ))}
               <p className="small muted">
@@ -394,6 +408,10 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                     або як у FBI, напр. <span className="mono">1.1.0</span>), лише якщо файли зроблено під конкретне оновлення гри.
                   </>
                 )}
+              </p>
+              <p className="small muted">
+                Сторінка гри для QR: якщо гри на консолі немає, застосунок покаже QR-код на цю сторінку — людина відкриє її з телефона й знайде, де взяти гру.
+                Саме сторінка, не прямий файл. Модератор перевірить посилання.
               </p>
             </fieldset>
           )}

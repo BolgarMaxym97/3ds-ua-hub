@@ -249,3 +249,7 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .detail__cover .cover__art { height: auto; }
 .drop__cover { max-width: 100%; max-height: 120px; border-radius: 6px; }
 .drop__clear { align-self: flex-end; background: none; border: 0; padding: 0; cursor: pointer; margin-top: -8px; }
+.regions__qr { display: flex; flex-direction: column; gap: 4px; flex-basis: 100%; }
+.regions__qr input { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 38px; font-size: 13px; width: 100%; box-sizing: border-box; }
+.regions__qr--bad input { border-color: var(--red); }
+.regions__row { flex-wrap: wrap; }

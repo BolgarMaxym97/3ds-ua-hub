@@ -541,3 +541,26 @@ describe("the website's picture", () => {
     expect(await env.FILES.head(`${slug}/web.jpg`)).toBeNull();
   });
 });
+
+describe("QR link of a game", () => {
+  it("checks it as the app reads it", async () => {
+    const { qrUrlProblem } = await import("../src/submission-form");
+    expect(qrUrlProblem("")).toBeNull();
+    expect(qrUrlProblem("https://example.com/t/432")).toBeNull();
+    expect(qrUrlProblem("ftp://example.com")).not.toBeNull();
+    expect(qrUrlProblem("https://example.com/гра")).not.toBeNull();
+    expect(qrUrlProblem(`https://example.com/${"a".repeat(200)}`)).not.toBeNull();
+  });
+
+  it("publishes it into variants.qr_url and an update without one keeps it", async () => {
+    const id = await reviewed({ variants: [{ tid: TID, region: "EUR", qr_url: "https://example.com/t/432" }] });
+    expect((tg.find((c) => c.method === "sendMessage")!.body as { text: string }).text).toContain("QR гри: <code>https://example.com/t/432</code>");
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const qr = async () => (await env.DB.prepare("SELECT qr_url FROM variants WHERE slug = ?").bind(slug).first<{ qr_url: string | null }>())!.qr_url;
+    expect(await qr()).toBe("https://example.com/t/432");
+
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: lastToken, variants: [{ tid: TID, region: "EUR" }] }, "1.1.0")}`);
+    expect(await qr()).toBe("https://example.com/t/432");
+  });
+});

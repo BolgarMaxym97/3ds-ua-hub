@@ -101,12 +101,13 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     const file = built.get(v.tid)!;
     const same = byTid.get(v.tid);
     return same
-      ? env.DB.prepare("UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ? WHERE id = ?").bind(
-          v.region, v.game_version ?? null, keys[i], file.size, file.sha256, same.id,
-        )
+      ? // an update without a QR link keeps the one the game had
+        env.DB.prepare(
+          "UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ?, qr_url = COALESCE(?, qr_url) WHERE id = ?",
+        ).bind(v.region, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, same.id)
       : env.DB.prepare(
-          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256);
+          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256, qr_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null);
   });
   const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
 

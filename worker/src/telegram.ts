@@ -104,7 +104,8 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     "",
     "<b>Ігри:</b>",
     ...(await Promise.all(
-      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? null)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>`),
+      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? null)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>` +
+        (v.qr_url ? `\n   QR гри: <code>${escape(v.qr_url)}</code>` : "")),
     )),
   ];
   if (texts) lines.push("", "<b>Опис:</b>", escape(cut(meta.description, 500)));

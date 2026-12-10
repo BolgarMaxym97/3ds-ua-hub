@@ -24,6 +24,20 @@ export interface SubmissionVariant {
   // The game's update the patch is made for, as the app compares it (AM format: v1.1.0 = 1040);
   // 0: only the game without updates; null: any version - what a patch without code.ips needs.
   game_version: number | null;
+  // The game's page for whoever does not have it; the app shows it as a QR code (variants.qr_url,
+  // migrations/0007). null: none.
+  qr_url: string | null;
+}
+
+// What the app accepts (app/source/catalog.c parse_qr): http(s), printable ASCII, no spaces.
+const QR_URL = /^https?:\/\/[!-~]+$/;
+export const MAX_QR_URL = 200;
+
+export function qrUrlProblem(url: string): string | null {
+  if (url === "") return null;
+  if (url.length > MAX_QR_URL) return `посилання до ${MAX_QR_URL} символів.`;
+  if (!QR_URL.test(url)) return "посилання має починатися з http:// або https:// і бути без пробілів і кирилиці.";
+  return null;
 }
 
 // Empty -> null (any version); "0", "1.1.0" as FBI shows it, or the number itself -> the AM number;
@@ -179,11 +193,13 @@ export function checkForm(raw: unknown): { form: SubmissionForm | null; errors: 
     const tid = typeof item.tid === "string" ? item.tid.toUpperCase() : "";
     const region = item.region as Region;
     const gameVersion = parseGameVersion(item.game_version);
+    const qrUrl = typeof item.qr_url === "string" ? item.qr_url.trim() : "";
     if (!APP_TID.test(tid)) add("variants", `${tid || "TID"}: це не звичайна гра 3DS.`);
     else if (seen.has(tid)) add("variants", `${tid} вказано двічі.`);
     else if (!REGIONS.includes(region)) add("variants", `${tid}: виберіть регіон гри.`);
     else if (gameVersion === false) add("variants", `${tid}: версія оновлення — порожньо, 0 або як у FBI, напр. 1.1.0.`);
-    else variants.push({ tid, region, game_version: gameVersion });
+    else if (qrUrlProblem(qrUrl)) add("variants", `${tid}: ${qrUrlProblem(qrUrl)}`);
+    else variants.push({ tid, region, game_version: gameVersion, qr_url: qrUrl || null });
     seen.add(tid);
   }
 
