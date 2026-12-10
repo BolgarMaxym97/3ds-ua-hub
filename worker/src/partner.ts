@@ -2,7 +2,7 @@
 // (docs/PARTNER_API.md). /v1/catalog and /v1/f/ stay open for the app; this route adds a format of
 // its own that does not follow the app's, and per-partner limits that keep the free tier ours:
 //   GET      /v1/partner/catalog   - every published translation, absolute links, ETag
-//   GET|HEAD /v1/partner/f/<key>   - one file, as /v1/f/ serves it
+//   GET|HEAD /v1/partner/f/<key>   - one file, as /v1/f/ serves it; only archives count per day
 // No CORS headers on purpose: the token belongs on the partner's server, not in a browser.
 
 import { cachedCatalog } from "./catalog";
@@ -33,7 +33,9 @@ export async function handlePartner(request: Request, env: Env): Promise<Respons
 
   if (isCatalog) return catalog(request, env, auth);
   if (!isFileKey(fileKey!)) return new Response(null, { status: 404 });
-  if (request.method === "GET") {
+  // Pictures do not count against the day: a partner keeps them and fetches one again only when
+  // its sha256 changes, and the first sync alone has a few hundred. PARTNER_LIMIT still applies.
+  if (request.method === "GET" && !isPicture(fileKey!)) {
     const denied = await count(env, auth, "downloads", auth.daily_downloads);
     if (denied) return denied;
   }
@@ -174,6 +176,10 @@ export function toPartnerFormat(app: AppCatalog, origin: string) {
 }
 
 // ---- helpers ----
+
+function isPicture(key: string): boolean {
+  return /\.(?:png|jpg)$/.test(key);
+}
 
 export function utcDay(at = Date.now()): string {
   return new Date(at).toISOString().slice(0, 10);

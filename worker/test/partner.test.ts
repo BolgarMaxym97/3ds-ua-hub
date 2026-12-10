@@ -116,6 +116,12 @@ describe("partner API", () => {
     expect(await over.json()).toMatchObject({ error: "DAILY_LIMIT" });
   });
 
+  it("does not count pictures against the day", async () => {
+    await env.FILES.put("kirby/icon.png", "png");
+    for (let i = 0; i < 3; i++) expect((await get("/v1/partner/f/kirby/icon.png")).status).toBe(200);
+    expect(await usage(1)).toBeNull();
+  });
+
   it("stops every partner at the shared daily limit", async () => {
     await env.DB.prepare("INSERT INTO partner_usage (partner_id, day, downloads) VALUES (0, ?, ?)")
       .bind(today(), Number(env.PARTNER_DAILY_DOWNLOADS)).run();
