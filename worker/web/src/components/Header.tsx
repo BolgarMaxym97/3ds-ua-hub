@@ -32,6 +32,9 @@ export function Header({ path }: { path: string }) {
         </nav>
         {path.startsWith("/3ds") && (
           <nav aria-label="Заявки" className="header__links">
+            <Link href="/3ds/install" className={path === "/3ds/install" ? "header__link header__link--active" : "header__link"}>
+              Встановити Hub
+            </Link>
             <Link href="/3ds/translators" className={path === "/3ds/translators" ? "header__link header__link--active" : "header__link"}>
               Перекладачам
             </Link>

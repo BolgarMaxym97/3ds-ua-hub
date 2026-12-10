@@ -22,7 +22,9 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
       <div className="page-head">
         <div>
           <h1>Українські переклади для Nintendo 3DS</h1>
-          <p className="lead">Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub.</p>
+          <p className="lead">
+            Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub. <Link href="/3ds/install">Як встановити Hub →</Link>
+          </p>
         </div>
         {catalog.status === "ready" && (
           <p className="muted">

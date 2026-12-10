@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { fileUrl, formatDate, type CatalogItem } from "../api";
-import { CONTACTS } from "../contacts";
 import { GameIcon } from "../components/GameIcon";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
@@ -89,9 +88,9 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
               <li>Відкрийте його на консолі й знайдіть цю гру.</li>
               <li>Натисніть «Встановити».</li>
             </ol>
-            <a className="button" href={CONTACTS.appCia} download>
-              Завантажити 3DS UA Hub
-            </a>
+            <Link className="button" href="/3ds/install">
+              Встановити 3DS UA Hub
+            </Link>
           </div>
 
           <dl className="panel facts">

@@ -125,7 +125,7 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .footer { border-top: 1px solid var(--border); }
 .footer__inner { max-width: 1200px; margin: 0 auto; padding: 24px; }
 .footer__inner p { margin: 0 0 10px; }
-.footer .contact-links { flex-direction: row; flex-wrap: wrap; }
+.footer .contact-links, .disclosure .contact-links { flex-direction: row; flex-wrap: wrap; }
 
 /* Header links, upload wizard, submissions */
 .header__links { display: flex; align-items: center; gap: 8px; }
@@ -216,3 +216,18 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .plain-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--text-2); }
 .page--stack { display: flex; flex-direction: column; gap: 20px; }
 .page--stack h1 { margin-bottom: -8px; }
+.install { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 28px; }
+.install__qr { flex: none; width: 240px; height: 240px; border-radius: 10px; overflow: hidden; background: #fff; }
+.install__qr svg { display: block; width: 100%; height: 100%; }
+.install__how { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.install__steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; color: var(--text-2); }
+.install__url { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.install__url .mono { word-break: break-all; flex: 1 1 200px; }
+.disclosure summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; }
+.disclosure summary::-webkit-details-marker { display: none; }
+.disclosure summary::before { content: "▸"; color: var(--muted); transition: transform 0.15s; }
+.disclosure[open] summary::before { transform: rotate(90deg); }
+.disclosure:not([open]) { gap: 0; }
+.faq { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.faq dt { font-weight: 600; margin-top: 8px; }
+.faq dd { margin: 0; color: var(--text-2); }
