@@ -21,8 +21,8 @@ import { checkLinks } from "./links";
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // /v1/import/gs/* - the GitHub Action importing a Game Shelf translation, signed - gameshelf.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
-// GET|HEAD /, /3ds, /3ds/* - the website's index.html with each page's title, description and text
-//          for search engines and link previews; GET /robots.txt, /sitemap.xml - seo.ts
+// GET|HEAD /, /t/*, /install, ... - the website's index.html with each page's title, description and text
+//          for search engines and link previews (old /3ds/* addresses: 301 to them); GET /robots.txt, /sitemap.xml - seo.ts
 // anything else: the website's files (wrangler.jsonc "assets"), which never reach this code
 export default {
   async fetch(request, env, ctx): Promise<Response> {

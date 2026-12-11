@@ -214,7 +214,7 @@ async function webhook(request: Request, env: Env, out: Outbound): Promise<Respo
         : { ok: false as const, message: "Невідома причина" };
   if (!decision.ok) return answer(out, query, decision.message);
 
-  const result = action === "pub" ? `✅ Опубліковано: ${origin}/3ds/t/${decision.slug}` : `❌ Відхилено: ${REASON_LABELS[reason as RejectReason]}`;
+  const result = action === "pub" ? `✅ Опубліковано: ${origin}/t/${decision.slug}` : `❌ Відхилено: ${REASON_LABELS[reason as RejectReason]}`;
   await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: [] } });
   await out.telegram("sendMessage", { chat_id: where.chat_id, text: `#${id} ${result}`, reply_parameters: { message_id: where.message_id } });
   return answer(out, query, action === "pub" ? "Опубліковано" : "Відхилено");

@@ -156,7 +156,7 @@ describe("submissions", () => {
     const done = await call(`/v1/submissions/${body.id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${body.token}` } }, out);
     expect(done.status).toBe(200);
     expect(mails).toHaveLength(1);
-    expect(mails[0].text).toContain(`/3ds/submission/${body.id}?t=${body.token}`);
+    expect(mails[0].text).toContain(`/submission/${body.id}?t=${body.token}`);
 
     const row = await env.DB.prepare("SELECT status, report_json FROM submissions WHERE id = ?").bind(body.id).first<{ status: string; report_json: string }>();
     expect(row?.status).toBe("validating");

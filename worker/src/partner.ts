@@ -155,7 +155,7 @@ export function toPartnerFormat(app: AppCatalog, origin: string) {
     text: t.text,
     textures: t.textures,
     installs: t.installs,
-    page: `${origin}/3ds/t/${t.slug}`,
+    page: `${origin}/t/${t.slug}`,
     icon: file(t.icon),
     banner: file(t.banner),
     image: file(t.web_image),

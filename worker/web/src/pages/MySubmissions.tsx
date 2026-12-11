@@ -17,7 +17,7 @@ const STATUS: Record<SubmissionView["status"], { label: string; stage: number; t
   expired: { label: "Скасовано", stage: 4, tone: "bad" },
 };
 
-// /3ds/my: every submission the cookie lists.
+// /my: every submission the cookie lists.
 export function MySubmissions({ api, onContact }: { api: string; onContact: (reason: ContactReason) => void }) {
   const [items, setItems] = useState<SubmissionView[] | null>(null);
 
@@ -40,7 +40,7 @@ export function MySubmissions({ api, onContact }: { api: string; onContact: (rea
       {items?.length === 0 && (
         <div className="box">
           <p className="muted">У цьому браузері заявок немає.</p>
-          <Link href="/3ds/upload" className="button button--start">
+          <Link href="/upload" className="button button--start">
             Додати переклад
           </Link>
         </div>
@@ -52,7 +52,7 @@ export function MySubmissions({ api, onContact }: { api: string; onContact: (rea
   );
 }
 
-// /3ds/submission/<id>?t=<token>: the page the letter links to.
+// /submission/<id>?t=<token>: the page the letter links to.
 export function SubmissionPage({ api, id, onContact }: { api: string; id: string; onContact: (reason: ContactReason) => void }) {
   const [item, setItem] = useState<SubmissionView | null>(null);
   const [missing, setMissing] = useState(false);
@@ -65,7 +65,7 @@ export function SubmissionPage({ api, id, onContact }: { api: string; id: string
         .then((s) => {
           setItem(s);
           // Keep the token out of the address bar and history once the cookie holds it.
-          if (token) history.replaceState(null, "", `/3ds/submission/${id}`);
+          if (token) history.replaceState(null, "", `/submission/${id}`);
           if (s.status === "validating" || s.status === "reserved") timer = window.setTimeout(load, 15_000);
         })
         .catch((e: unknown) => {
@@ -78,7 +78,7 @@ export function SubmissionPage({ api, id, onContact }: { api: string; id: string
 
   return (
     <main className="page page--narrow stack">
-      <Link href="/3ds/my" className="back">
+      <Link href="/my" className="back">
         ← Мої заявки
       </Link>
       {missing && (
@@ -122,17 +122,17 @@ function SubmissionCard({ item }: { item: SubmissionView }) {
       {note && <div className={status.tone === "bad" ? "note note--bad" : "note"}>{note}</div>}
       <div className="submission__actions">
         {item.status === "published" && (
-          <Link href={`/3ds/t/${item.slug}`} className="button button--ghost">
+          <Link href={`/t/${item.slug}`} className="button button--ghost">
             Відкрити в каталозі
           </Link>
         )}
         {item.status === "published" && (
-          <Link href={`/3ds/upload?update=${item.slug}`} className="button button--ghost">
+          <Link href={`/upload?update=${item.slug}`} className="button button--ghost">
             Надіслати оновлення
           </Link>
         )}
         {(item.status === "rejected" || item.status === "failed" || item.status === "expired") && (
-          <Link href="/3ds/upload" className="button button--ghost">
+          <Link href="/upload" className="button button--ghost">
             Виправити й надіслати знову
           </Link>
         )}

@@ -24,7 +24,7 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
         <div>
           <h1>Українські переклади для Nintendo 3DS</h1>
           <p className="lead">
-            Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub. <Link href="/3ds/install">Як встановити Hub →</Link>
+            Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub. <Link href="/install">Як встановити Hub →</Link>
           </p>
         </div>
         {catalog.status === "ready" && (
@@ -90,7 +90,7 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
 
 function Card({ api, item }: { api: string; item: CatalogItem }) {
   return (
-    <Link href={`/3ds/t/${encodeURIComponent(item.slug)}`} className="card">
+    <Link href={`/t/${encodeURIComponent(item.slug)}`} className="card">
       <Cover api={api} item={item} className="card__cover" />
       <div className="card__top">
         <GameIcon api={api} item={item} />

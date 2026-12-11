@@ -71,7 +71,7 @@ describe("partner API", () => {
     expect(kirby).toMatchObject({
       title: "Kirby Planet Robobot",
       authors: "Side Quest",
-      page: `${ORIGIN}/3ds/t/kirby`,
+      page: `${ORIGIN}/t/kirby`,
       icon: { url: `${ORIGIN}/v1/partner/f/kirby/icon.png`, sha256: SHA("a") },
       banner: null,
       variants: [{ region: "EUR", tid: "0004000000183600", url: `${ORIGIN}/v1/partner/f/${ZIP}`, size: 10, sha256: SHA("e") }],

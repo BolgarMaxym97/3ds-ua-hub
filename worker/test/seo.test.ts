@@ -27,26 +27,36 @@ describe("website pages for search engines", () => {
     await seed();
   });
 
-  it("sends / to the catalog", async () => {
-    const response = await SELF.fetch(`${ORIGIN}/`, { redirect: "manual" });
-    expect(response.status).toBe(301);
-    expect(response.headers.get("Location")).toBe(`${ORIGIN}/3ds`);
+  it("moves the old /3ds addresses to the same pages at the root", async () => {
+    const moves: [string, string][] = [
+      ["/3ds", "/"],
+      ["/3ds/", "/"],
+      ["/3ds/t/kirby", "/t/kirby"],
+      ["/3ds/install", "/install"],
+      ["/3ds/upload?update=kirby", "/upload?update=kirby"],
+      ["/3ds/submission/0123456789abcdef?t=secret", "/submission/0123456789abcdef?t=secret"],
+    ];
+    for (const [from, to] of moves) {
+      const response = await SELF.fetch(`${ORIGIN}${from}`, { redirect: "manual" });
+      expect(response.status, from).toBe(301);
+      expect(response.headers.get("Location"), from).toBe(`${ORIGIN}${to}`);
+    }
   });
 
   it("drops a trailing slash", async () => {
-    const response = await SELF.fetch(`${ORIGIN}/3ds/t/kirby/`, { redirect: "manual" });
+    const response = await SELF.fetch(`${ORIGIN}/t/kirby/`, { redirect: "manual" });
     expect(response.status).toBe(301);
-    expect(response.headers.get("Location")).toBe(`${ORIGIN}/3ds/t/kirby`);
+    expect(response.headers.get("Location")).toBe(`${ORIGIN}/t/kirby`);
   });
 
   it("gives the catalog its title and a link to every published translation", async () => {
-    const response = await SELF.fetch(`${ORIGIN}/3ds`);
+    const response = await SELF.fetch(`${ORIGIN}/`);
     expect(response.status).toBe(200);
     const html = await response.text();
 
     expect(html).toContain("<title>Українські переклади ігор для Nintendo 3DS — 3DS UA Hub</title>");
-    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/3ds">`);
-    expect(html).toContain('href="/3ds/t/kirby">Kirby &lt;Planet&gt; Robobot</a>');
+    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/">`);
+    expect(html).toContain('href="/t/kirby">Kirby &lt;Planet&gt; Robobot</a>');
     expect(html).not.toContain("Hidden Game");
     expect(html).toContain("1 переклад.");
     expect(html).not.toContain("noindex");
@@ -54,7 +64,7 @@ describe("website pages for search engines", () => {
   });
 
   it("describes a translation, escaping what its author wrote", async () => {
-    const html = await (await SELF.fetch(`${ORIGIN}/3ds/t/kirby`)).text();
+    const html = await (await SELF.fetch(`${ORIGIN}/t/kirby`)).text();
 
     expect(html).toContain("<title>Kirby &lt;Planet&gt; Robobot українською — переклад для Nintendo 3DS | 3DS UA Hub</title>");
     expect(html).toContain('content="Український переклад Kirby &lt;Planet&gt; Robobot для Nintendo 3DS. Перекладено «все» &amp; навіть меню."');
@@ -64,7 +74,7 @@ describe("website pages for search engines", () => {
   });
 
   it("answers 404 with noindex for an unknown or unpublished translation", async () => {
-    for (const path of ["/3ds/t/hidden", "/3ds/t/nope", "/3ds/whatever"]) {
+    for (const path of ["/t/hidden", "/t/nope", "/submission/nope"]) {
       const response = await SELF.fetch(`${ORIGIN}${path}`);
       expect(response.status, path).toBe(404);
       expect(await response.text()).toContain('<meta name="robots" content="noindex">');
@@ -72,20 +82,20 @@ describe("website pages for search engines", () => {
   });
 
   it("keeps personal pages out of the index", async () => {
-    const html = await (await SELF.fetch(`${ORIGIN}/3ds/my`)).text();
+    const html = await (await SELF.fetch(`${ORIGIN}/my`)).text();
     expect(html).toContain('<meta name="robots" content="noindex">');
   });
 
   it("lists the pages in sitemap.xml and points robots.txt at it", async () => {
     const sitemap = await (await SELF.fetch(`${ORIGIN}/sitemap.xml`)).text();
-    expect(sitemap).toContain(`<loc>${ORIGIN}/3ds</loc><lastmod>2026-11-05</lastmod>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/install</loc>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/3ds/support</loc>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/</loc><lastmod>2026-11-05</lastmod>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/install</loc>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/support</loc>`);
     expect(sitemap).not.toContain("hidden");
 
     const robots = await (await SELF.fetch(`${ORIGIN}/robots.txt`)).text();
     expect(robots).toContain(`Sitemap: ${ORIGIN}/sitemap.xml`);
-    expect(robots).toContain("Disallow: /3ds/my");
+    expect(robots).toContain("Disallow: /my");
   });
 });

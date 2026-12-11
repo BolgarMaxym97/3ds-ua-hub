@@ -43,7 +43,7 @@ export function Translators() {
           застосунку 3DS UA Hub.
         </p>
         <div className="box__actions">
-          <Link href="/3ds/upload" className="button button--ghost">
+          <Link href="/upload" className="button button--ghost">
             Додати переклад
           </Link>
         </div>

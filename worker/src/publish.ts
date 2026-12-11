@@ -159,7 +159,7 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   if (stale.length > 0) await env.FILES.delete(stale);
 
   if (row.email) {
-    await out.sendEmail(row.email, `«${meta.title}» ${row.kind === "update" ? "оновлено" : "опубліковано"} — UA HUB`, publishedLetter(row.id, `${origin}/3ds/t/${row.slug}`));
+    await out.sendEmail(row.email, `«${meta.title}» ${row.kind === "update" ? "оновлено" : "опубліковано"} — UA HUB`, publishedLetter(row.id, `${origin}/t/${row.slug}`));
   }
   return { ok: true, slug: row.slug };
 }
@@ -172,7 +172,7 @@ export async function rejectSubmission(env: Env, out: Outbound, row: SubmissionR
   ).bind(REJECT_REASONS[reason], row.id).run();
   await removeIncoming(env.FILES, row.id);
   if (row.email) {
-    await out.sendEmail(row.email, `Заявку #${row.id} відхилено — UA HUB`, rejectedLetter(row.id, REJECT_REASONS[reason], `${origin}/3ds/my`));
+    await out.sendEmail(row.email, `Заявку #${row.id} відхилено — UA HUB`, rejectedLetter(row.id, REJECT_REASONS[reason], `${origin}/my`));
   }
   return { ok: true, slug: row.slug };
 }

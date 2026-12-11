@@ -2,8 +2,9 @@ import { useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 
 
 // A few pages and no nested layouts: the History API is enough, no router library.
 
-export function navigate(to: string): void {
-  history.pushState(null, "", to);
+export function navigate(to: string, { replace = false } = {}): void {
+  if (replace) history.replaceState(null, "", to);
+  else history.pushState(null, "", to);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
 }

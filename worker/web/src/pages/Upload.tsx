@@ -267,7 +267,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             <Rule ok>Посилання має одразу віддавати файл. Не змінюйте файл за ним після публікації: для нової версії надішліть оновлення</Rule>
           </ul>
           <p className="small muted">
-            Перекладаєте з ШІ? Є <Link href="/3ds/translators">скіли для агента</Link>: від дампу гри до готового патча.
+            Перекладаєте з ШІ? Є <Link href="/translators">скіли для агента</Link>: від дампу гри до готового патча.
           </p>
           <div className="box__actions box__actions--end">
             <button type="button" className="button" disabled={!gate?.open || (mode === "update" && !current)} onClick={() => setStep(2)}>
@@ -638,7 +638,7 @@ function Send({
             заявках» у цьому браузері.
           </p>
           <CopyField value={done.token} />
-          <Link href={`/3ds/submission/${done.id}`} className="strong">
+          <Link href={`/submission/${done.id}`} className="strong">
             Перейти до статусу заявки →
           </Link>
         </div>

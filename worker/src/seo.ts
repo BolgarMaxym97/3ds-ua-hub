@@ -37,17 +37,28 @@ interface Page {
 }
 
 // The routes worker/web/src/App.tsx knows; wrangler.jsonc "run_worker_first" sends them here.
+// /3ds and /3ds/* are the addresses the site had before it moved to the root: kept for old links.
+const PAGES = new Set(["/", "/install", "/translators", "/upload", "/support", "/my"]);
+
 export function isPage(pathname: string): boolean {
-  return pathname === "/" || pathname === "/3ds" || pathname.startsWith("/3ds/");
+  return (
+    PAGES.has(pathname.replace(/(.)\/+$/, "$1")) ||
+    pathname.startsWith("/t/") ||
+    pathname.startsWith("/submission/") ||
+    isLegacy(pathname)
+  );
+}
+
+function isLegacy(pathname: string): boolean {
+  return pathname === "/3ds" || pathname.startsWith("/3ds/");
 }
 
 export async function servePage(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  // One address per page: "/" and a trailing slash move to the canonical one.
-  if (url.pathname === "/" || (url.pathname.endsWith("/") && url.pathname.length > 1)) {
-    const to = url.pathname === "/" ? "/3ds" : url.pathname.replace(/\/+$/, "");
-    return Response.redirect(`${url.origin}${to}${url.search}`, 301);
-  }
+  // One address per page: an old /3ds address and a trailing slash move to the canonical one.
+  const path = isLegacy(url.pathname) ? url.pathname.slice(4) || "/" : url.pathname;
+  const to = path.replace(/\/+$/, "") || "/";
+  if (to !== url.pathname) return Response.redirect(`${url.origin}${to}${url.search}`, 301);
 
   const shell = await env.ASSETS.fetch(new Request(`${url.origin}/`));
   if (!shell.ok) return shell;
@@ -95,8 +106,8 @@ export function robots(request: Request): Response {
 Allow: /v1/f/
 Disallow: /v1/
 Disallow: /dl/
-Disallow: /3ds/my
-Disallow: /3ds/submission/
+Disallow: /my
+Disallow: /submission/
 
 Sitemap: ${origin}/sitemap.xml
 `;
@@ -110,12 +121,12 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
   const list = await items(env);
   const newest = list.map((i) => i.updated.slice(0, 10)).sort().at(-1);
   const urls: [string, string | undefined][] = [
-    ["/3ds", newest],
-    ["/3ds/install", undefined],
-    ["/3ds/translators", undefined],
-    ["/3ds/upload", undefined],
-    ["/3ds/support", undefined],
-    ...list.map((i): [string, string] => [`/3ds/t/${i.slug}`, i.updated.slice(0, 10)]),
+    ["/", newest],
+    ["/install", undefined],
+    ["/translators", undefined],
+    ["/upload", undefined],
+    ["/support", undefined],
+    ...list.map((i): [string, string] => [`/t/${i.slug}`, i.updated.slice(0, 10)]),
   ];
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -135,39 +146,39 @@ async function items(env: Env): Promise<Item[]> {
 }
 
 function describe(path: string, list: Item[]): Page {
-  if (path === "/3ds") return catalogPage(list);
+  if (path === "/") return catalogPage(list);
 
-  const translation = /^\/3ds\/t\/([a-z0-9-]+)$/.exec(path);
+  const translation = /^\/t\/([a-z0-9-]+)$/.exec(path);
   if (translation) {
     const item = list.find((i) => i.slug === translation[1]);
     return item ? translationPage(item) : notFound(path);
   }
 
   switch (path) {
-    case "/3ds/install":
+    case "/install":
       return simple(path, "Як встановити 3DS UA Hub на Nintendo 3DS",
         "Покрокова інструкція: встановлення застосунку 3DS UA Hub на Nintendo 3DS через FBI і QR-код, вручну з SD-картки, відповіді на часті питання.",
         "Як встановити 3DS UA Hub",
         "Відкрийте FBI → Remote Install → Scan QR Code і наведіть камеру консолі на QR-код на цій сторінці. Потрібні Luma3DS і FBI.");
-    case "/3ds/translators":
+    case "/translators":
       return simple(path, "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
         "Інструменти для українізаторів ігор Nintendo 3DS: скіли для ШІ-агентів (Claude Code та інших) — витяг тексту, шрифти з і ї є ґ, текстури, пакування Luma-патча.",
         "Перекладачам",
         "Скіли для ШІ-агентів, які допомагають перекласти гру для Nintendo 3DS українською: від дампу гри до готового Luma-патча.");
-    case "/3ds/upload":
+    case "/upload":
       return simple(path, "Додати свій український переклад гри для Nintendo 3DS",
         "Завантажте свій Luma-патч з українським перекладом гри для Nintendo 3DS: автоматична перевірка архіву, після модерації переклад з'явиться в 3DS UA Hub.",
         "Додати переклад",
         "Завантажте zip з Luma-патчем, іконку й банер. Архів перевіряється автоматично, після модерації переклад з'явиться в каталозі.");
-    case "/3ds/support":
+    case "/support":
       return simple(path, `Підтримати проєкт — ${SITE}`,
         "Підтримайте 3DS UA Hub і українські переклади ігор для Nintendo 3DS донатом на банку monobank.",
         "Підтримати проєкт",
         "3DS UA Hub безкоштовний. Донат на банку monobank допомагає перекладати нові ігри й тримати сервіс.");
-    case "/3ds/my":
+    case "/my":
       return { ...simple(path, `Мої заявки — ${SITE}`, "Заявки на додавання перекладів, надіслані з цього браузера.", "Мої заявки", ""), index: false };
   }
-  if (/^\/3ds\/submission\/[0-9a-f]{16}$/.test(path)) {
+  if (/^\/submission\/[0-9a-f]{16}$/.test(path)) {
     return { ...simple(path, `Заявка — ${SITE}`, "Статус заявки на додавання перекладу.", "Заявка", ""), index: false };
   }
   return notFound(path);
@@ -179,17 +190,17 @@ function catalogPage(list: Item[]): Page {
     `Каталог українських перекладів (українізаторів) ігор для Nintendo 3DS: ${list.length} ${plural(list.length)}. ` +
     "Встановлення в кілька натискань через застосунок 3DS UA Hub прямо на консолі.";
   const rows = list.map((i) =>
-    `<li><a href="/3ds/t/${esc(i.slug)}">${esc(i.title)}</a> — українською, версія ${esc(i.version)}${i.authors ? `, переклад: ${esc(i.authors)}` : ""}</li>`,
+    `<li><a href="/t/${esc(i.slug)}">${esc(i.title)}</a> — українською, версія ${esc(i.version)}${i.authors ? `, переклад: ${esc(i.authors)}` : ""}</li>`,
   );
   return {
     status: 200,
     title,
     description,
-    path: "/3ds",
+    path: "/",
     index: true,
     body: `<main class="page"><h1>Українські переклади ігор для Nintendo 3DS</h1>
 <p>${esc(description)}</p>
-<p><a href="/3ds/install">Як встановити 3DS UA Hub</a> · <a href="/3ds/upload">Додати свій переклад</a> · <a href="/3ds/translators">Перекладачам</a></p>
+<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a></p>
 <ul>${rows.join("")}</ul></main>`,
     jsonLd: { "@context": "https://schema.org", "@type": "WebSite", name: SITE, inLanguage: "uk" },
   };
@@ -214,14 +225,14 @@ function translationPage(item: Item): Page {
     status: 200,
     title,
     description,
-    path: `/3ds/t/${item.slug}`,
+    path: `/t/${item.slug}`,
     index: true,
     image: picture ? `/v1/f/${picture.key}` : undefined,
-    body: `<main class="page"><p><a href="/3ds">← Усі переклади</a></p>
+    body: `<main class="page"><p><a href="/">← Усі переклади</a></p>
 <h1>${esc(item.title)} — український переклад</h1>
 <p>${esc(facts)}.</p>
 ${item.description ? `<p>${esc(item.description)}</p>` : ""}
-<p>Встановлюється через застосунок <a href="/3ds/install">3DS UA Hub</a> на Nintendo 3DS з Luma3DS.</p></main>`,
+<p>Встановлюється через застосунок <a href="/install">3DS UA Hub</a> на Nintendo 3DS з Luma3DS.</p></main>`,
   };
 }
 
@@ -232,7 +243,7 @@ function simple(path: string, title: string, description: string, heading: strin
     description,
     path,
     index: true,
-    body: `<main class="page"><h1>${esc(heading)}</h1>${text ? `<p>${esc(text)}</p>` : ""}<p><a href="/3ds">Каталог перекладів</a></p></main>`,
+    body: `<main class="page"><h1>${esc(heading)}</h1>${text ? `<p>${esc(text)}</p>` : ""}<p><a href="/">Каталог перекладів</a></p></main>`,
   };
 }
 

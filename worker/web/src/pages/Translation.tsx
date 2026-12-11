@@ -108,7 +108,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
               <li>Відкрийте його на консолі й знайдіть цю гру.</li>
               <li>Натисніть «Встановити».</li>
             </ol>
-            <Link className="button" href="/3ds/install">
+            <Link className="button" href="/install">
               Встановити 3DS UA Hub
             </Link>
           </div>
@@ -144,7 +144,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
 
 function BackLink() {
   return (
-    <Link href="/3ds" className="back">
+    <Link href="/" className="back">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
         <path d="M10 3L5 8l5 5" />
       </svg>

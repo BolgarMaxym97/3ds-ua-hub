@@ -25,7 +25,12 @@
 		"directory": "./web/dist",
 		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/v1/*", "/dl/*", "/", "/3ds", "/3ds/*", "/robots.txt", "/sitemap.xml"]
+		// The pages (src/seo.ts isPage), and /3ds, /3ds/*: the site's old addresses, 301 to the new ones.
+		"run_worker_first": [
+			"/v1/*", "/dl/*", "/robots.txt", "/sitemap.xml",
+			"/", "/t/*", "/install", "/translators", "/upload", "/support", "/my", "/submission/*",
+			"/3ds", "/3ds/*"
+		]
 	},
 	"vars": {
 		// How long one built catalog is served from memory (src/index.ts); the tests set 0.

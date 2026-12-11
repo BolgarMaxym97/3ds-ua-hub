@@ -123,7 +123,7 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
   const first = verdict.issues.find((i) => i.level === "error")?.message ?? "Перевірка не пройшла.";
   ctx.waitUntil(notifyFailure(env, out, failureOf(row, first)));
   if (row.email) {
-    const link = `${new URL(request.url).origin}/3ds/my`;
+    const link = `${new URL(request.url).origin}/my`;
     ctx.waitUntil(out.sendEmail(row.email, `Заявка #${row.id} не пройшла перевірку — UA HUB`, failedLetter(row.id, link)));
   }
   return json({ status: "failed" });

@@ -54,7 +54,7 @@ curl -s -H "$H" -o eur.zip "<variants[].url>" && shasum -a 256 eur.zip
       "text": 100,
       "textures": 80,
       "installs": 42,
-      "page": "https://3ds-ua-hub.bolgar-maxym.workers.dev/3ds/t/kirby",
+      "page": "https://3ds-ua-hub.bolgar-maxym.workers.dev/t/kirby",
       "icon":   { "url": "…/v1/partner/f/kirby/icon.png",   "sha256": "…" },
       "banner": { "url": "…/v1/partner/f/kirby/banner.png", "sha256": "…" },
       "image":  { "url": "…/v1/partner/f/kirby/web.jpg",    "sha256": "…" },
