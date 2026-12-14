@@ -7,6 +7,7 @@ import { checkGameShelf, handleImport } from "./gameshelf";
 import { outbound } from "./outbound";
 import { handlePartner, sweepPartnerUsage } from "./partner";
 import { isPage, robots, servePage, sitemap } from "./seo";
+import { handleOwners } from "./owner";
 import { handleSubmissions, sweep } from "./submissions";
 import { handleTelegram } from "./telegram";
 import { checkLinks } from "./links";
@@ -18,6 +19,7 @@ import { checkLinks } from "./links";
 // GET      /v1/partner/catalog, GET|HEAD /v1/partner/f/<key> - the same for other websites, by token - partner.ts
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
+// POST /v1/owners/code, /v1/owners/verify - the owner's email confirms an update - owner.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // /v1/import/gs/* - the GitHub Action importing a Game Shelf translation, signed - gameshelf.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
@@ -44,6 +46,10 @@ export default {
     }
     if (pathname === "/v1/upload/status" || pathname.startsWith("/v1/submissions")) {
       const response = await handleSubmissions(request, env, ctx, outbound(env));
+      if (response) return response;
+    }
+    if (pathname.startsWith("/v1/owners/")) {
+      const response = await handleOwners(request, env, outbound(env));
       if (response) return response;
     }
     if (pathname.startsWith("/v1/import/")) {

@@ -45,12 +45,14 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   if (row.status !== "review") return { ok: false, message: `Заявка вже в статусі ${row.status}.` };
   const report = JSON.parse(row.report_json ?? "{}") as Report;
   if (!report.outputs) return { ok: false, message: "Немає результатів перевірки." };
-  const existing = await env.DB.prepare("SELECT owner_token_hash, web_image_type FROM translations WHERE slug = ?")
+  const existing = await env.DB.prepare("SELECT owner_email, owner_token_hash, web_image_type FROM translations WHERE slug = ?")
     .bind(row.slug)
-    .first<{ owner_token_hash: string | null; web_image_type: "jpg" | "png" | null }>();
+    .first<{ owner_email: string | null; owner_token_hash: string | null; web_image_type: "jpg" | "png" | null }>();
   if (row.kind === "new" && existing) return { ok: false, message: `Переклад ${row.slug} уже є в каталозі.` };
-  // An update was sent with the owner's token; the moderator acts on the translation as it is now.
-  if (row.kind === "update" && existing?.owner_token_hash !== row.token_hash) {
+  // The owner from now on: whoever sent this submission. Game Shelf's imports have no email, and no owner.
+  const ownerEmail = row.email;
+  // The moderator acts on the translation as it is now: still the same owner as when the update was sent.
+  if (row.kind === "update" && !sameOwner(existing, row, ownerEmail)) {
     return { ok: false, message: `Переклад ${row.slug} зник або змінив власника.` };
   }
   const old =
@@ -93,11 +95,11 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       ? env.DB.prepare(
           `UPDATE translations SET title = ?, version = ?, released_at = ?, description = ?, changelog = ?, authors = ?,
                   authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = ?, icon_sha256 = ?, published = 1,
-                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                  owner_email = ?, owner_token_hash = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
            WHERE slug = ?`,
         ).bind(
           meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog, meta.authors,
-          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, row.slug,
+          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, ownerEmail, row.slug,
         )
       : null;
   // A game already in the catalog keeps its row, so what was set by hand (product code, QR, a
@@ -121,12 +123,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   await env.DB.batch([
     translation ?? env.DB.prepare(
       `INSERT INTO translations (slug, title, kind, version, released_at, description, changelog, authors, authors_url,
-                                 text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_token_hash)
+                                 text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_email)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
     ).bind(
       row.slug, meta.title, cia ? "cia" : "patch", meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog,
       meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
-      report.outputs.banner.sha256, report.outputs.icon.sha256, row.token_hash,
+      report.outputs.banner.sha256, report.outputs.icon.sha256, ownerEmail,
     ),
     ...(web ? [env.DB.prepare("UPDATE translations SET web_image_sha256 = ?, web_image_type = ? WHERE slug = ?").bind(web.sha256, web.type, row.slug)] : []),
     ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),
@@ -177,6 +179,17 @@ export async function rejectSubmission(env: Env, out: Outbound, row: SubmissionR
   return { ok: true, slug: row.slug };
 }
 
+// An update by email: the same email as the owner's. One by the owner's token (published before the
+// email was kept): the same token; publishing it moves the translation over to the email.
+function sameOwner(
+  existing: { owner_email: string | null; owner_token_hash: string | null } | null,
+  row: SubmissionRow,
+  ownerEmail: string | null,
+): boolean {
+  if (!existing || ownerEmail === null) return false;
+  return existing.owner_email !== null ? existing.owner_email === ownerEmail : existing.owner_token_hash === row.token_hash;
+}
+
 // R2 has no copy in the Workers binding: the bytes stream through, and R2 checks the sha256 again.
 async function copy(bucket: R2Bucket, from: string, to: string, sha256: string, contentType: string): Promise<boolean> {
   const object = await bucket.get(from);
@@ -195,7 +208,7 @@ function publishedLetter(id: string, link: string): string {
     "",
     `Сторінка перекладу: ${link}`,
     "",
-    "У застосунку він з'явиться за кілька хвилин. Збережіть токен власника: з ним можна надсилати оновлення.",
+    "У застосунку він з'явиться за кілька хвилин. Оновлення надсилайте з цієї ж пошти: на неї прийде код підтвердження.",
     "",
     "UA HUB — українські переклади ігор",
   ].join("\n");

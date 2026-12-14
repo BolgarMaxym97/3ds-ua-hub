@@ -21,6 +21,7 @@ import { probeLink, type LinkProblem } from "./link";
 import { checkWebImage, IMAGES, WEB_IMAGE } from "./validate/content";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
+import { ownerConfirmed, sweepOwnerCodes, useOwnerCode } from "./owner";
 import { failureOf, notifyFailure, notifyModerator } from "./telegram";
 import type { Outbound } from "./outbound";
 import { checkImage } from "./validate/content";
@@ -182,9 +183,11 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
   return json({ id, token, slug, kind }, 201, headers);
 }
 
-// A new translation gets its key from the title and a fresh token, which becomes the owner's token
-// once published. An update names its translation and proves ownership with that token - typed in,
-// or found in the cookie when the first submission came from this browser - and keeps using it.
+// A new translation gets its key from the title. An update names its translation and proves
+// ownership with a code its owner confirmed by email (src/owner.ts); a translation published before
+// the email was kept, with the owner's token - typed in, or found in the cookie when the first
+// submission came from this browser, which then stays the submission's token as before. Otherwise
+// a submission gets a fresh token of its own: it opens the submission's status, nothing more.
 async function submissionTarget(
   request: Request,
   env: Env,
@@ -193,35 +196,47 @@ async function submissionTarget(
 ): Promise<{ kind: "new" | "update"; slug: string; token: string } | Response> {
   if (raw.kind !== "update") {
     const slug = slugFor(form.meta);
-    return (await newSlugProblem(env.DB, slug)) ?? { kind: "new", slug, token: newOwnerToken() };
+    return (await newSlugProblem(env.DB, slug)) ?? { kind: "new", slug, token: newToken() };
   }
 
   const slug = typeof raw.slug === "string" ? raw.slug.trim() : "";
   const existing = /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)
-    ? await env.DB.prepare("SELECT version, kind, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string; kind: "patch" | "cia"; owner_token_hash: string | null }>()
+    ? await env.DB.prepare("SELECT version, kind, owner_email, owner_token_hash FROM translations WHERE slug = ?")
+        .bind(slug)
+        .first<{ version: string; kind: "patch" | "cia"; owner_email: string | null; owner_token_hash: string | null }>()
     : null;
   if (!existing) return fail(404, "NO_TRANSLATION", "Такого перекладу в каталозі немає. Перевірте назву з адреси сторінки перекладу.");
-  if (!existing.owner_token_hash) {
-    return fail(403, "NO_OWNER", "Цей переклад додано вручну, тож оновити його через сайт не вийде. Напишіть мені — додам токен або оновлю сам.");
-  }
-  const typed = typeof raw.owner_token === "string" ? raw.owner_token.trim() : "";
-  const candidates = [typed, ...readCookie(request).map((e) => e.token)].filter((t) => TOKEN.test(t));
-  let token: string | null = null;
-  for (const candidate of candidates) {
-    if ((await sha256hex(candidate)) === existing.owner_token_hash) {
-      token = candidate;
-      break;
+  const byEmail = existing.owner_email !== null;
+  let token = newToken();
+  if (byEmail) {
+    if (form.email !== existing.owner_email || !(await ownerConfirmed(env.DB, slug))) {
+      return fail(403, "OWNER_NOT_CONFIRMED", "Підтвердьте пошту власника кодом з листа (крок 1).");
     }
-  }
-  if (!token) {
-    return fail(403, "BAD_OWNER_TOKEN", typed ? "Токен власника не підходить до цього перекладу." : "Вкажіть токен власника: його показали після першої заявки.");
+  } else if (!existing.owner_token_hash) {
+    return fail(403, "NO_OWNER", "Цей переклад додано вручну, тож оновити його через сайт не вийде. Напишіть мені — оновлю сам.");
+  } else {
+    const ownerToken = await legacyOwner(request, raw, existing.owner_token_hash);
+    if (!ownerToken) return fail(403, "BAD_OWNER_TOKEN", typeof raw.owner_token === "string" && raw.owner_token.trim() ? "Токен власника не підходить до цього перекладу." : "Вкажіть токен власника: його показали після першої заявки.");
+    token = ownerToken; // publish.ts checks the update against it
   }
   if (existing.kind !== form.format) {
     return fail(409, "KIND_MISMATCH", existing.kind === "cia" ? "Це CIA: оновлення теж має бути посиланням на CIA." : "Це Luma-патч: оновлення теж має бути патчем.");
   }
   if (form.meta.version === existing.version) return fail(409, "SAME_VERSION", `Версія ${existing.version} уже в каталозі. Вкажіть нову версію.`);
   if (await pending(env.DB, slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
+  // Used up only now: a mistake in the form above leaves the code for the next try.
+  if (byEmail) await useOwnerCode(env.DB, slug);
   return { kind: "update", slug, token };
+}
+
+// The owner's token of a translation published before the email was kept, or null.
+async function legacyOwner(request: Request, raw: Record<string, unknown>, ownerTokenHash: string): Promise<string | null> {
+  const typed = typeof raw.owner_token === "string" ? raw.owner_token.trim() : "";
+  const candidates = [typed, ...readCookie(request).map((e) => e.token)].filter((t) => TOKEN.test(t));
+  for (const candidate of candidates) {
+    if ((await sha256hex(candidate)) === ownerTokenHash) return candidate;
+  }
+  return null;
 }
 
 function pending(db: D1Database, slug: string) {
@@ -237,7 +252,7 @@ export async function newSlugProblem(db: D1Database, slug: string): Promise<Resp
   return null;
 }
 
-export function newOwnerToken(): string {
+export function newToken(): string {
   return `uah_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
 }
 
@@ -478,6 +493,7 @@ export async function sweep(env: Env, out: Outbound): Promise<void> {
   ).all<Row>();
   for (const row of unsent) await notifyModerator(env, out, row, env.SITE_URL);
 
+  await sweepOwnerCodes(env.DB);
   await recordUsage(env);
 }
 

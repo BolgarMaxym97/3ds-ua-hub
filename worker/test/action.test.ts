@@ -7,6 +7,7 @@ import { outKey } from "../src/action";
 import type { Outbound } from "../src/outbound";
 import { variantKeys } from "../src/publish";
 import { handleTelegram } from "../src/telegram";
+import { handleOwners } from "../src/owner";
 import { handleSubmissions, incomingKey } from "../src/submissions";
 import { crc32 } from "../src/validate/content";
 import { decodePng, deepCheck, sha256 } from "../src/validate/deep";
@@ -160,6 +161,16 @@ async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"
   return created.id;
 }
 
+// The owner confirms their email with the code from the letter; the update may then go.
+async function asOwner(slug: string, email = "author@example.com") {
+  const post = (path: string, body: unknown) =>
+    handleOwners(new Request(BASE + path, { method: "POST", body: JSON.stringify(body), headers: { "CF-Connecting-IP": `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` } }), env, out);
+  expect((await post("/v1/owners/code", { slug, email }))?.status).toBe(204);
+  const code = /Код (\d{6})/.exec(mails.at(-1) ?? "")![1];
+  expect((await post("/v1/owners/verify", { slug, email, code }))?.status).toBe(204);
+  return { kind: "update", slug };
+}
+
 async function status(id: string) {
   return env.DB.prepare("SELECT status, report_json, email FROM submissions WHERE id = ?").bind(id).first<{ status: string; report_json: string; email: string | null }>();
 }
@@ -169,6 +180,8 @@ beforeEach(async () => {
   tg.length = 0;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM submissions"),
+    env.DB.prepare("DELETE FROM owner_codes"),
+    env.DB.prepare("DELETE FROM owner_code_sends"),
     env.DB.prepare("DELETE FROM translations"),
     env.DB.prepare("INSERT OR REPLACE INTO storage_usage (id, bytes, measured_at) VALUES (1, 0, '2026-12-09T00:00:00Z')"),
   ]);
@@ -309,8 +322,8 @@ describe("moderation", () => {
     expect((await tap(`pub:${id}`)).status).toBe(200);
 
     expect((await status(id))?.status).toBe("published");
-    const t = await env.DB.prepare("SELECT published, version, owner_token_hash, icon_sha256 FROM translations WHERE slug = ?").bind(row!.slug).first();
-    expect(t).toMatchObject({ published: 1, version: "1.0.0", owner_token_hash: row!.token_hash });
+    const t = await env.DB.prepare("SELECT published, version, owner_email, owner_token_hash, icon_sha256 FROM translations WHERE slug = ?").bind(row!.slug).first();
+    expect(t).toMatchObject({ published: 1, version: "1.0.0", owner_email: "author@example.com", owner_token_hash: null });
     const v = await env.DB.prepare("SELECT region, title_id, game_version, file_key FROM variants WHERE slug = ?").bind(row!.slug).first();
     expect(v).toEqual({ region: "EUR", title_id: TID, game_version: 1040, file_key: `${row!.slug}/patch/1.0.0/eur.zip` });
     expect(await env.FILES.head(`${row!.slug}/patch/1.0.0/eur.zip`)).not.toBeNull();
@@ -358,43 +371,55 @@ describe("moderation", () => {
   });
 });
 
-describe("updates by the owner's token", () => {
+describe("updates by the owner's email", () => {
   async function published() {
     const id = await reviewed();
     await tap(`pub:${id}`);
     const row = await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>();
-    return { slug: row!.slug, token: lastToken };
+    return { slug: row!.slug };
   }
 
-  it("refuses an update without the right token, or of the same version", async () => {
+  it("refuses an update without a confirmed code, or from another email", async () => {
     const { slug } = await published();
-    await expect(validating({ kind: "update", slug, owner_token: `uah_${"A".repeat(32)}` }, "1.1.0")).rejects.toThrow("BAD_OWNER_TOKEN");
-    await expect(validating({ kind: "update", slug: "no-such-game", owner_token: lastToken }, "1.1.0")).rejects.toThrow("NO_TRANSLATION");
+    await expect(validating({ kind: "update", slug }, "1.1.0")).rejects.toThrow("OWNER_NOT_CONFIRMED");
+    await asOwner(slug);
+    await expect(validating({ kind: "update", slug, email: "someone@example.com" }, "1.1.0")).rejects.toThrow("OWNER_NOT_CONFIRMED");
+    await expect(validating({ kind: "update", slug: "no-such-game" }, "1.1.0")).rejects.toThrow("NO_TRANSLATION");
   });
 
-  it("refuses the version already in the catalog", async () => {
-    const { slug, token } = await published();
-    await expect(validating({ kind: "update", slug, owner_token: token }, "1.0.0")).rejects.toThrow("SAME_VERSION");
+  it("refuses the version already in the catalog and keeps the code for the next try", async () => {
+    const { slug } = await published();
+    await asOwner(slug);
+    await expect(validating({ kind: "update", slug }, "1.0.0")).rejects.toThrow("SAME_VERSION");
+    await validating({ kind: "update", slug }, "1.1.0");
+  });
+
+  it("takes one update per code", async () => {
+    const { slug } = await published();
+    await asOwner(slug);
+    const id = await validating({ kind: "update", slug }, "1.1.0");
+    await env.DB.prepare("UPDATE submissions SET status = 'rejected' WHERE id = ?").bind(id).run();
+    await expect(validating({ kind: "update", slug }, "1.2.0")).rejects.toThrow("OWNER_NOT_CONFIRMED");
   });
 
   it("refuses translations added by hand: they have no owner", async () => {
-    const { slug, token } = await published();
-    await env.DB.prepare("UPDATE translations SET owner_token_hash = NULL WHERE slug = ?").bind(slug).run();
-    await expect(validating({ kind: "update", slug, owner_token: token }, "1.1.0")).rejects.toThrow("NO_OWNER");
+    const { slug } = await published();
+    await env.DB.prepare("UPDATE translations SET owner_email = NULL WHERE slug = ?").bind(slug).run();
+    await expect(validating({ kind: "update", slug }, "1.1.0")).rejects.toThrow("NO_OWNER");
   });
 
   it("publishes the new version over the old one and removes the old zip", async () => {
-    const { slug, token } = await published();
+    const { slug } = await published();
     const before = await env.DB.prepare("SELECT id FROM variants WHERE slug = ?").bind(slug).first<{ id: number }>();
     await env.DB.prepare("UPDATE variants SET product_code = 'CTR-P-AT3P' WHERE slug = ?").bind(slug).run();
 
     tg.length = 0;
-    const id = await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0");
+    const id = await reviewed(await asOwner(slug), "1.1.0");
     expect((tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text).toContain("🔄 Оновлення");
     await tap(`pub:${id}`);
 
     expect((await status(id))?.status).toBe("published");
-    const t = await env.DB.prepare("SELECT version, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first<{ version: string }>();
+    const t = await env.DB.prepare("SELECT version FROM translations WHERE slug = ?").bind(slug).first<{ version: string }>();
     expect(t?.version).toBe("1.1.0");
     const variants = (await env.DB.prepare("SELECT id, file_key, product_code FROM variants WHERE slug = ?").bind(slug).all()).results;
     // The same row, so what was set by hand stays.
@@ -404,8 +429,41 @@ describe("updates by the owner's token", () => {
     expect(mails.at(-1)).toContain("оновлено");
   });
 
+  it("will not publish an update once the translation has another owner", async () => {
+    const { slug } = await published();
+    const id = await reviewed(await asOwner(slug), "1.1.0");
+    await env.DB.prepare("UPDATE translations SET owner_email = ? WHERE slug = ?").bind("someone@example.com", slug).run();
+    await tap(`pub:${id}`);
+    expect((await status(id))?.status).toBe("review");
+  });
+});
+
+describe("updates by the owner's token (published before emails were kept)", () => {
+  async function legacy() {
+    const id = await reviewed();
+    await tap(`pub:${id}`);
+    const row = await env.DB.prepare("SELECT slug, token_hash FROM submissions WHERE id = ?").bind(id).first<{ slug: string; token_hash: string }>();
+    await env.DB.prepare("UPDATE translations SET owner_email = NULL, owner_token_hash = ? WHERE slug = ?").bind(row!.token_hash, row!.slug).run();
+    return { slug: row!.slug, token: lastToken };
+  }
+
+  it("refuses a wrong token and asks for it instead of a code", async () => {
+    const { slug } = await legacy();
+    await expect(validating({ kind: "update", slug, owner_token: `uah_${"A".repeat(32)}` }, "1.1.0")).rejects.toThrow("BAD_OWNER_TOKEN");
+    const code = await handleOwners(new Request(`${BASE}/v1/owners/code`, { method: "POST", body: JSON.stringify({ slug, email: "author@example.com" }) }), env, out);
+    expect(((await code!.json()) as { error: string }).error).toBe("NO_OWNER_EMAIL");
+  });
+
+  it("moves the translation over to the email once the update is published", async () => {
+    const { slug, token } = await legacy();
+    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0")}`);
+    const t = await env.DB.prepare("SELECT version, owner_email, owner_token_hash FROM translations WHERE slug = ?").bind(slug).first();
+    expect(t).toEqual({ version: "1.1.0", owner_email: "author@example.com", owner_token_hash: null });
+    await expect(validating({ kind: "update", slug, owner_token: token }, "1.2.0")).rejects.toThrow("OWNER_NOT_CONFIRMED");
+  });
+
   it("finds the owner's token in the cookie when none is typed", async () => {
-    const { slug, token } = await published();
+    const { slug, token } = await legacy();
     const id = await validating({ kind: "update", slug }, "1.2.0").catch((e: Error) => e.message);
     expect(id).toBe("BAD_OWNER_TOKEN"); // no cookie in this request
     const cookie = `hub_subs=0123456789abcdef.${token}`;
@@ -461,13 +519,12 @@ describe("screenshots", () => {
     const id = await reviewed({}, "1.0.0", [shot("one"), shot("two")]);
     await tap(`pub:${id}`);
     const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
-    const token = lastToken;
     const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM screenshots WHERE slug = ?").bind(slug).first<{ n: number }>())!.n;
 
-    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0")}`);
+    await tap(`pub:${await reviewed(await asOwner(slug), "1.1.0")}`);
     expect(await count()).toBe(2);
 
-    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.2.0", [shot("new")])}`);
+    await tap(`pub:${await reviewed(await asOwner(slug), "1.2.0", [shot("new")])}`);
     expect(await count()).toBe(1);
     expect(await env.FILES.head(`${slug}/shots/2.png`)).toBeNull();
   });
@@ -534,13 +591,12 @@ describe("the website's picture", () => {
     const id = await reviewed({}, "1.0.0", [], jpeg(600, 533));
     await tap(`pub:${id}`);
     const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
-    const token = lastToken;
     const type = async () => (await env.DB.prepare("SELECT web_image_type AS t FROM translations WHERE slug = ?").bind(slug).first<{ t: string }>())!.t;
 
-    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.1.0")}`);
+    await tap(`pub:${await reviewed(await asOwner(slug), "1.1.0")}`);
     expect(await type()).toBe("jpg");
 
-    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: token }, "1.2.0", [], png(400, 480))}`);
+    await tap(`pub:${await reviewed(await asOwner(slug), "1.2.0", [], png(400, 480))}`);
     expect(await type()).toBe("png");
     expect(await env.FILES.head(`${slug}/web.png`)).not.toBeNull();
     expect(await env.FILES.head(`${slug}/web.jpg`)).toBeNull();
@@ -565,7 +621,7 @@ describe("QR link of a game", () => {
     const qr = async () => (await env.DB.prepare("SELECT qr_url FROM variants WHERE slug = ?").bind(slug).first<{ qr_url: string | null }>())!.qr_url;
     expect(await qr()).toBe("https://example.com/t/432");
 
-    await tap(`pub:${await reviewed({ kind: "update", slug, owner_token: lastToken, variants: [{ tid: TID, region: "EUR" }] }, "1.1.0")}`);
+    await tap(`pub:${await reviewed({ ...(await asOwner(slug)), variants: [{ tid: TID, region: "EUR" }] }, "1.1.0")}`);
     expect(await qr()).toBe("https://example.com/t/432");
   });
 });

@@ -188,8 +188,6 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--text-2); }
 .check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
 .success { background: #142235; border: 1px solid #1e3a8a; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
-.copy { display: flex; gap: 8px; flex-wrap: wrap; }
-.copy__value { flex: 1 1 280px; font-family: var(--mono); font-size: 13px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
 .submission__head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .submission__title { flex: 1; min-width: 200px; }
 .submission__link { overflow-wrap: anywhere; margin-top: 2px; }

@@ -18,7 +18,7 @@ import type { Outbound } from "./outbound";
 import { closedReason, readUsage } from "./quota";
 import { checkForm, slugify } from "./submission-form";
 import {
-  CLOSED_MESSAGES, fail, insert, json, newOwnerToken, newSlugProblem, notAllowed, randomHex, sha256hex, shotsSize, slugFor,
+  CLOSED_MESSAGES, fail, insert, json, newToken, newSlugProblem, notAllowed, randomHex, sha256hex, shotsSize, slugFor,
 } from "./submissions";
 import { notifyFailure } from "./telegram";
 
@@ -211,7 +211,7 @@ async function createImported(env: Env, out: Outbound, row: ItemRow, raw: Record
   if (taken) return refuse(env, out, row, taken.status, "SLUG", ((await taken.json()) as { message: string }).message);
 
   const id = randomHex(8);
-  const token = newOwnerToken();
+  const token = newToken();
   await insert(env.DB, { id, kind: "new", slug, form, tokenHash: await sha256hex(token), ipHash: "gameshelf", gsId: row.gs_id });
   await env.DB.prepare(
     `UPDATE gameshelf_items SET status = 'submitted', submission_id = ?, item_json = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')

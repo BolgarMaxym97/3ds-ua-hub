@@ -48,7 +48,7 @@ export function uploadStatus(api: string) {
 export interface NewSubmission {
   kind?: "update";
   slug?: string;
-  owner_token?: string;
+  owner_token?: string; // only a translation published before owners' emails were kept
   turnstile: string;
   agree: boolean;
   email: string;
@@ -59,6 +59,15 @@ export interface NewSubmission {
   files: Partial<Record<Part, { size: number; sha256: string }>>; // a CIA: no patch
   shots: { size: number; sha256: string; caption: string | null }[];
   web: { size: number; sha256: string } | null;
+}
+
+// The owner of a translation proves it before an update: a code goes to their email (worker/src/owner.ts).
+export async function requestOwnerCode(api: string, slug: string, email: string): Promise<void> {
+  await request<null>(`${api}/owners/code`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, email }) });
+}
+
+export async function verifyOwnerCode(api: string, slug: string, email: string, code: string): Promise<void> {
+  await request<null>(`${api}/owners/verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, email, code }) });
 }
 
 export function createSubmission(api: string, body: NewSubmission) {

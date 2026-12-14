@@ -9,7 +9,7 @@ import { checkPatch, checkPicture, checkWebPicture, mb, type PatchCheck } from "
 import type { ContactReason } from "../components/ContactModal";
 import { Link } from "../router";
 import { fetchCatalog, type CatalogItem } from "../api";
-import { ApiError, createSubmission, finalizeSubmission, uploadPart, uploadStatus, type NewSubmission } from "../submissions";
+import { ApiError, createSubmission, finalizeSubmission, requestOwnerCode, uploadPart, uploadStatus, verifyOwnerCode, type NewSubmission } from "../submissions";
 import { Turnstile } from "../components/Turnstile";
 
 const STEPS = ["Правила", "Файли", "Інформація", "Відправка"];
@@ -45,11 +45,13 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<FieldError[]>([]);
-  // An update of a translation already in the catalog: which one, and the owner's token.
+  // An update of a translation already in the catalog: which one, and how its owner proved it -
+  // a code sent to their email, or the owner's token for a translation published before that.
   const [mode, setMode] = useState<"new" | "update">(() => (new URLSearchParams(location.search).has("update") ? "update" : "new"));
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
   const [target, setTarget] = useState(() => new URLSearchParams(location.search).get("update") ?? "");
   const [ownerToken, setOwnerToken] = useState("");
+  const [owner, setOwner] = useState<OwnerProof>("email");
   const current = catalog?.find((t) => t.slug === target) ?? null;
   // A Luma patch (zip uploaded here) or a CIA by link (homebrew on its author's server). An update
   // stays what the translation is.
@@ -230,7 +232,10 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
           {mode === "update" && (
             <div className="form update-target">
               <Field label="Переклад *">
-                <select value={target} onChange={(e) => setTarget(e.target.value)} disabled={!catalog}>
+                <select value={target} onChange={(e) => {
+                    setTarget(e.target.value);
+                    setOwner("email"); // another translation: its owner proves it again
+                  }} disabled={!catalog}>
                   <option value="">{catalog ? "— виберіть —" : "Завантажуємо каталог…"}</option>
                   {catalog?.map((t) => (
                     <option key={t.slug} value={t.slug}>
@@ -239,9 +244,14 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                   ))}
                 </select>
               </Field>
-              <Field label="Токен власника" hint="Його показали після першої заявки (uah_…). Якщо першу заявку надсилали з цього браузера, можна лишити порожнім.">
-                <input className="mono" value={ownerToken} maxLength={64} placeholder="uah_…" autoComplete="off" onChange={(e) => setOwnerToken(e.target.value)} />
-              </Field>
+              {current && (
+                <OwnerCheck key={current.slug} api={api} slug={current.slug} email={email} onEmail={setEmail} proof={owner} onProof={setOwner} onContact={onContact} />
+              )}
+              {owner === "token" && (
+                <Field label="Токен власника" hint="Його показали після першої заявки (uah_…). Якщо першу заявку надсилали з цього браузера, можна лишити порожнім.">
+                  <input className="mono" value={ownerToken} maxLength={64} placeholder="uah_…" autoComplete="off" onChange={(e) => setOwnerToken(e.target.value)} />
+                </Field>
+              )}
               <p className="small muted">
                 Оновлення замінить архів, іконку, банер і опис. Ігри, яких немає в новому архіві, зникнуть з каталогу. Переклади, додані до сайту вручну,
                 так не оновити — напишіть мені.
@@ -270,7 +280,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             Перекладаєте з ШІ? Є <Link href="/translators">скіли для агента</Link>: від дампу гри до готового патча.
           </p>
           <div className="box__actions box__actions--end">
-            <button type="button" className="button" disabled={!gate?.open || (mode === "update" && !current)} onClick={() => setStep(2)}>
+            <button type="button" className="button" disabled={!gate?.open || (mode === "update" && (!current || owner === "email"))} onClick={() => setStep(2)}>
               {gate === null ? "Перевіряємо…" : "Далі"}
             </button>
           </div>
@@ -520,8 +530,16 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
             <Field label="Що нового">
               <textarea rows={2} placeholder="Один пункт на рядок" maxLength={2000} value={meta.changelog} onChange={(e) => change("changelog", e.target.value)} />
             </Field>
-            <Field label="Email для статусу заявки *" hint="Зберігається тільки до рішення по заявці. Лист може потрапити в спам." error={errorOf(errors, "email")}>
-              <input type="email" placeholder="you@example.com" value={email} maxLength={254} onChange={(e) => {
+            <Field
+              label="Email для статусу заявки *"
+              hint={
+                mode === "update" && owner === "confirmed"
+                  ? "Пошта власника, підтверджена на першому кроці."
+                  : "Після публікації стане поштою власника: з неї надсилатимете оновлення. Ніде не показується. Лист може потрапити в спам."
+              }
+              error={errorOf(errors, "email")}
+            >
+              <input type="email" placeholder="you@example.com" value={email} maxLength={254} readOnly={mode === "update" && owner === "confirmed"} onChange={(e) => {
                   setEmail(e.target.value);
                   setErrors((old) => old.filter((x) => x.field !== "email"));
                 }} />
@@ -567,6 +585,10 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
           files={[["icon", icon!.file], ["banner", banner!.file], ...(web ? [["web", web.file] as [UploadPart, File]] : []), ...shots.map((s, i): [UploadPart, File] => [`shot${i + 1}` as UploadPart, s.file]), ...(cia ? [] : [["patch", patch!.file] as [UploadPart, File]])]}
           body={toSend()!}
           onBack={() => setStep(3)}
+          onOwnerLost={() => {
+            setOwner("email");
+            setStep(1);
+          }}
           onContact={onContact}
         />
       )}
@@ -580,6 +602,7 @@ function Send({
   files,
   body,
   onBack,
+  onOwnerLost,
   onContact,
 }: {
   api: string;
@@ -587,13 +610,14 @@ function Send({
   files: [UploadPart, File][]; // in the order they are sent: the small ones first
   body: Omit<NewSubmission, "turnstile" | "agree">;
   onBack: () => void;
+  onOwnerLost: () => void; // the confirmed code ran out before the update was sent
   onContact: (reason: ContactReason) => void;
 }) {
   const [token, setToken] = useState("");
   const [agree, setAgree] = useState(false);
   const [sent, setSent] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ id: string; token: string } | null>(null);
+  const [done, setDone] = useState<{ id: string } | null>(null);
   const [problems, setProblems] = useState<Issue[]>([]);
   const turnstileKey = useRef(0);
   const total = files.reduce((n, [, file]) => n + file.size, 0);
@@ -611,12 +635,13 @@ function Send({
       }
       setSent(total);
       await finalizeSubmission(api, created.id, created.token);
-      setDone({ id: created.id, token: created.token });
+      setDone({ id: created.id });
     } catch (e) {
       if (e instanceof ApiError && ["CHECK_FAILED", "BAD_LINK", "LINK_TOO_BIG", "LINK_TOO_SMALL", "KIND_MISMATCH"].includes(e.code)) {
         setProblems([{ level: "error", code: e.code, message: e.message }]);
       }
       onContact(failure(e));
+      if (e instanceof ApiError && e.code === "OWNER_NOT_CONFIRMED") onOwnerLost();
       // A Turnstile token works once: a new try needs a new widget.
       turnstileKey.current++;
       setToken("");
@@ -634,10 +659,9 @@ function Send({
         <div className="success">
           <div className="strong">Заявку прийнято. Перевірка триває кілька хвилин.</div>
           <p className="muted">
-            Ваш токен власника. Збережіть його: без нього не вийде оновити переклад. Посилання на статус ми надіслали на email, а заявка вже є в «Моїх
-            заявках» у цьому браузері.
+            Посилання на статус ми надіслали на email, а заявка вже є в «Моїх заявках» у цьому браузері. Оновлення перекладу надсилайте з цієї ж
+            пошти: на неї прийде код підтвердження.
           </p>
-          <CopyField value={done.token} />
           <Link href={`/submission/${done.id}`} className="strong">
             Перейти до статусу заявки →
           </Link>
@@ -688,22 +712,6 @@ function Progress({ sent, total }: { sent: number; total: number }) {
       <div className="progress__track">
         <div className="progress__bar" style={{ width: `${Math.round((sent / total) * 100)}%` }} />
       </div>
-    </div>
-  );
-}
-
-function CopyField({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="copy">
-      <code className="copy__value">{value}</code>
-      <button
-        type="button"
-        className="button button--ghost"
-        onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}
-      >
-        {copied ? "Скопійовано" : "Копіювати"}
-      </button>
     </div>
   );
 }
@@ -773,6 +781,94 @@ function Drop({ label, accept, picked, onPick, wide = false, children }: { label
       {picked && <span className="small link-like">Замінити файл</span>}
       <input type="file" accept={accept} className="visually-hidden" onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])} />
     </label>
+  );
+}
+
+// "email": not proved yet; "confirmed": the code from the letter matched; "token": published before
+// emails were kept, so the update goes with the owner's token.
+type OwnerProof = "email" | "confirmed" | "token";
+
+function OwnerCheck({
+  api,
+  slug,
+  email,
+  onEmail,
+  proof,
+  onProof,
+  onContact,
+}: {
+  api: string;
+  slug: string;
+  email: string;
+  onEmail: (email: string) => void;
+  proof: OwnerProof;
+  onProof: (proof: OwnerProof) => void;
+  onContact: (reason: ContactReason) => void;
+}) {
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await action();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) onContact(failure(e));
+      else if (e.code === "NO_OWNER_EMAIL") onProof("token");
+      else setError(e.message);
+      if (e instanceof ApiError && e.code === "CODE_EXPIRED") setSent(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = () =>
+    run(async () => {
+      await requestOwnerCode(api, slug, email.trim());
+      setSent(true);
+      setCode("");
+    });
+  const confirm = () =>
+    run(async () => {
+      await verifyOwnerCode(api, slug, email.trim(), code.trim());
+      onEmail(email.trim().toLowerCase()); // as the Worker keeps it
+      onProof("confirmed");
+    });
+
+  if (proof === "token") {
+    return <p className="small muted">Цей переклад опубліковано ще до підтвердження поштою: оновіть його один раз із токеном власника, далі вистачить пошти.</p>;
+  }
+  if (proof === "confirmed") return <p className="small">✓ Пошту власника підтверджено: {email}</p>;
+  return (
+    <>
+      <Field label="Пошта власника *" hint="Та сама, з якої надсилали переклад: на неї прийде код." error={sent ? undefined : error}>
+        <input type="email" placeholder="you@example.com" value={email} maxLength={254} readOnly={sent} onChange={(e) => onEmail(e.target.value)} />
+      </Field>
+      {sent && (
+        <Field label="Код з листа *" hint="6 цифр. Лист може потрапити в спам." error={error}>
+          <input className="mono" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="000000" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+        </Field>
+      )}
+      <div className="box__actions">
+        {sent ? (
+          <>
+            <button type="button" className="button button--ghost" disabled={busy} onClick={send}>
+              Надіслати ще раз
+            </button>
+            <button type="button" className="button" disabled={busy || code.trim().length !== 6} onClick={confirm}>
+              Підтвердити
+            </button>
+          </>
+        ) : (
+          <button type="button" className="button" disabled={busy || !email.includes("@")} onClick={send}>
+            {busy ? "Надсилаємо…" : "Надіслати код"}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 

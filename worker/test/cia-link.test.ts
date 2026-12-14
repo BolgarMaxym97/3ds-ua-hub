@@ -188,6 +188,14 @@ async function reviewed(extra: Record<string, unknown> = {}, tid = HOMEBREW) {
   return s;
 }
 
+// What POST /v1/owners/verify leaves (test/owner.test.ts): the owner's email confirmed for an update.
+async function asOwner(slug: string) {
+  await env.DB.prepare(
+    "INSERT OR REPLACE INTO owner_codes (slug, code_hash, sent_at, expires_at, verified_at) VALUES (?, ?, '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+  ).bind(slug, "0".repeat(64)).run();
+  return { kind: "update", slug };
+}
+
 async function tap(data: string) {
   const update = { callback_query: { id: "q1", from: { id: 4242 }, data, message: { message_id: 7, chat: { id: 4242 } } } };
   const request = new Request(`${BASE}/v1/tg/webhook`, { method: "POST", body: JSON.stringify(update), headers: { "X-Telegram-Bot-Api-Secret-Token": "test-webhook" } });
@@ -343,7 +351,7 @@ describe("a CIA submission", () => {
     const patch = await call("/v1/submissions", {
       method: "POST",
       body: JSON.stringify({
-        ...(await ciaForm({ kind: "update", slug: s.slug, owner_token: s.token })),
+        ...(await ciaForm(await asOwner(s.slug))),
         format: "patch",
         meta: { title: "Kozak", version: "1.1", authors: "Хтось", description: "Власна українська гра для 3DS." },
         variants: [{ tid: HOMEBREW, region: "EUR" }],
@@ -352,7 +360,7 @@ describe("a CIA submission", () => {
     });
     expect(((await patch.json()) as { error: string }).error).toBe("KIND_MISMATCH");
 
-    const update = await validating({ kind: "update", slug: s.slug, owner_token: s.token, meta: { title: "Kozak", version: "1.1", authors: "Хтось", description: "Власна українська гра для 3DS." } });
+    const update = await validating({ ...(await asOwner(s.slug)), meta: { title: "Kozak", version: "1.1", authors: "Хтось", description: "Власна українська гра для 3DS." } });
     expect(update.slug).toBe(s.slug);
   });
 });
