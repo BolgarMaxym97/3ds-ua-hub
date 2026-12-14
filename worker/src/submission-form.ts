@@ -22,6 +22,9 @@ export interface SubmissionMeta {
   changelog: string | null;
   text_pct: number | null;
   textures_pct: number | null;
+  // «Дозволити розміщувати на партнерських платформах»: false keeps it out of /v1/partner/*.
+  // Submissions sent before the box existed lack it, and count as allowed.
+  partners: boolean;
 }
 
 export interface SubmissionVariant {
@@ -176,6 +179,7 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
     changelog: clean(m.changelog, true) || null,
     text_pct: null,
     textures_pct: null,
+    partners: m.partners !== false,
   };
   if (meta.title.length < 2 || meta.title.length > 80) add("title", "Назва гри: від 2 до 80 символів.");
   else if (slugify(meta.title).length < 2) add("title", "Вкажіть оригінальну назву гри латиницею, як на коробці.");

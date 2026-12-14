@@ -130,6 +130,18 @@ describe("partner API", () => {
     expect(await response.json()).toMatchObject({ error: "GLOBAL_LIMIT" });
   });
 
+  it("leaves out a translation its author keeps from partners, and its files", async () => {
+    await env.DB.prepare("UPDATE translations SET partners_allowed = 0 WHERE slug = 'kirby'").run();
+    await env.FILES.put("kirby/icon.png", "png");
+    const body = (await (await get("/v1/partner/catalog")).json()) as { items: unknown[] };
+    expect(body.items).toEqual([]);
+    expect((await get(`/v1/partner/f/${ZIP}`)).status).toBe(404);
+    expect((await get("/v1/partner/f/kirby/icon.png")).status).toBe(404);
+    expect(await usage(1)).toEqual({ catalog: 1, downloads: 0 }); // a refused file counts nothing
+    // the app and the website still have it
+    expect(await (await SELF.fetch(`${ORIGIN}/v1/catalog`)).text()).toContain('"partners":false');
+  });
+
   it("serves only the keys /v1/f/ serves", async () => {
     expect((await get("/v1/partner/f/incoming/abc/patch.zip")).status).toBe(404);
     expect((await get("/v1/partner/f/kirby/../secret")).status).toBe(404);

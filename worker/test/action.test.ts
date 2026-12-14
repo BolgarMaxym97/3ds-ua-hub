@@ -429,6 +429,25 @@ describe("updates by the owner's email", () => {
     expect(mails.at(-1)).toContain("оновлено");
   });
 
+  it("keeps a translation from partners when the author unticks the box; an update decides again", async () => {
+    tg.length = 0;
+    const meta = { title: `Game ${Math.random().toString(36).slice(2, 8)}`, version: "1.0.0", authors: "Хтось", description: "Перекладено всю гру повністю.", partners: false };
+    const id = await reviewed({ meta });
+    expect((tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text).toContain("Партнерам: ні");
+    await tap(`pub:${id}`);
+    const slug = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!.slug;
+    const allowed = async () => (await env.DB.prepare("SELECT partners_allowed AS a FROM translations WHERE slug = ?").bind(slug).first<{ a: number }>())!.a;
+    expect(await allowed()).toBe(0);
+
+    const catalog = (await (await SELF.fetch(`${BASE}/v1/catalog`)).json()) as { items: { slug: string; partners: boolean }[] };
+    expect(catalog.items.find((t) => t.slug === slug)?.partners).toBe(false);
+
+    // the form left as it was (box ticked) allows it again
+    const update = await reviewed(await asOwner(slug), "1.1.0");
+    await tap(`pub:${update}`);
+    expect(await allowed()).toBe(1);
+  });
+
   it("will not publish an update once the translation has another owner", async () => {
     const { slug } = await published();
     const id = await reviewed(await asOwner(slug), "1.1.0");

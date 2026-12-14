@@ -33,6 +33,10 @@ export async function handlePartner(request: Request, env: Env): Promise<Respons
 
   if (isCatalog) return catalog(request, env, auth);
   if (!isFileKey(fileKey!)) return new Response(null, { status: 404 });
+  // A translation whose author keeps it from partners: its files are not theirs either, even by a
+  // link they saved before.
+  const { slugs } = await partnerView(env, new URL(request.url).origin);
+  if (!slugs.has(fileKey!.split("/")[0])) return new Response(null, { status: 404 });
   // Pictures do not count against the day: a partner keeps them and fetches one again only when
   // its sha256 changes, and the first sync alone has a few hundred. PARTNER_LIMIT still applies.
   if (request.method === "GET" && !isPicture(fileKey!)) {
@@ -103,15 +107,28 @@ async function count(env: Env, partner: Partner, column: "catalog" | "downloads"
 
 // ---- catalog ----
 
-let shaped: { source: string; origin: string; body: string; etag: string } | null = null;
+interface PartnerView { source: string; origin: string; body: string; etag: string; slugs: Set<string> }
 
-async function catalog(request: Request, env: Env, partner: Partner): Promise<Response> {
-  const origin = new URL(request.url).origin;
+let shaped: PartnerView | null = null;
+
+// The partner catalog built from the app's, again only when that one changes.
+async function partnerView(env: Env, origin: string): Promise<PartnerView> {
   const source = await cachedCatalog(env);
   if (!shaped || shaped.source !== source.etag || shaped.origin !== origin) {
-    const body = JSON.stringify(toPartnerFormat(JSON.parse(source.body) as AppCatalog, origin));
-    shaped = { source: source.etag, origin, body, etag: `"p${PARTNER_FORMAT}-${source.etag.slice(1, 17)}"` };
+    const formatted = toPartnerFormat(JSON.parse(source.body) as AppCatalog, origin);
+    shaped = {
+      source: source.etag,
+      origin,
+      body: JSON.stringify(formatted),
+      etag: `"p${PARTNER_FORMAT}-${source.etag.slice(1, 17)}"`,
+      slugs: new Set(formatted.items.map((t) => t.slug)),
+    };
   }
+  return shaped;
+}
+
+async function catalog(request: Request, env: Env, partner: Partner): Promise<Response> {
+  const shaped = await partnerView(env, new URL(request.url).origin);
   const headers = { ETag: shaped.etag, "Cache-Control": "no-cache" };
   // An unchanged catalog costs nothing against the day's limit: partners are asked to send ETag.
   if (request.headers.get("If-None-Match") === shaped.etag) return new Response(null, { status: 304, headers });
@@ -127,6 +144,7 @@ interface AppCatalog {
     slug: string; title: string; kind: string; version: string; released: string | null; updated: string;
     description: string | null; changelog: string | null; authors: string | null; authors_url: string | null;
     text: number | null; textures: number | null; installs: number;
+    partners?: boolean; // false: the author keeps it from partners; older catalogs lack it
     banner: FileRef | null; icon: FileRef | null; web_image: FileRef | null;
     screenshots: (FileRef & { caption: string | null })[];
     variants: {
@@ -138,10 +156,11 @@ interface AppCatalog {
 }
 
 // Partner format v1 (docs/PARTNER_API.md). Fields are only ever added to it; anything else is v2.
+// Translations whose authors did not allow partner websites are left out.
 export function toPartnerFormat(app: AppCatalog, origin: string) {
   const url = (key: string) => `${origin}/v1/partner/f/${key}`;
   const file = (f: FileRef | null) => (f === null ? null : { url: url(f.key), sha256: f.sha256 });
-  const items = app.items.map((t) => ({
+  const items = app.items.filter((t) => t.partners !== false).map((t) => ({
     slug: t.slug,
     title: t.title,
     kind: t.kind,

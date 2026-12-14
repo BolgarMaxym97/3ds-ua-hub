@@ -27,6 +27,7 @@ interface TranslationRow {
   icon_sha256: string | null;
   web_image_sha256: string | null;
   web_image_type: "jpg" | "png" | null;
+  partners_allowed: number;
   updated_at: string;
 }
 
@@ -60,7 +61,7 @@ export async function buildCatalog(db: D1Database): Promise<string> {
   const [translations, variants, installs, screenshots] = await db.batch([
     db.prepare(
       `SELECT slug, title, kind, version, released_at, description, changelog, authors, authors_url,
-              text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, web_image_sha256, web_image_type, updated_at
+              text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, web_image_sha256, web_image_type, partners_allowed, updated_at
        FROM translations WHERE published = 1 ORDER BY updated_at DESC, slug`,
     ),
     db.prepare(
@@ -120,6 +121,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     pinned: t.pinned === 1,
     min_app: t.min_app,
     installs: counts.get(t.slug) ?? 0,
+    // the author lets partner websites have it (partner.ts); the app does not use it
+    partners: t.partners_allowed === 1,
     banner: t.banner_sha256 === null ? null : { key: `${t.slug}/banner.png`, sha256: t.banner_sha256 },
     icon: t.icon_sha256 === null ? null : { key: `${t.slug}/icon.png`, sha256: t.icon_sha256 },
     // the website's picture (box art); the app does not use it

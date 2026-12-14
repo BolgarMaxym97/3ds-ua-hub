@@ -80,6 +80,7 @@ export function metaOf(item: GsFullItem): SubmissionMeta {
     changelog: clean(item.changelog ?? "", true).slice(0, 2000) || null,
     text_pct: item.text,
     textures_pct: item.textures,
+    partners: true,
   };
 }
 

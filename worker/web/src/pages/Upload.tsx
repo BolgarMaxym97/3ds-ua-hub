@@ -28,6 +28,10 @@ interface ShotPick {
   caption: string;
 }
 
+// Websites that take the catalog through /v1/partner/* (docs/PARTNER_API.md), named in the hint by
+// the «partner platforms» box. Add one here when its token is handed out.
+const PARTNER_SITES = ["gameshelf.com.ua"];
+
 const EMPTY_META = { title: "", version: "1.0.0", authors: "", authors_url: "", description: "", changelog: "", text_pct: "100", textures_pct: "" };
 type MetaFields = typeof EMPTY_META;
 
@@ -43,6 +47,8 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [qrUrls, setQrUrls] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
+  // «Дозволити розміщувати на партнерських платформах»: on unless the author says otherwise.
+  const [partners, setPartners] = useState(true);
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<FieldError[]>([]);
   // An update of a translation already in the catalog: which one, and how its owner proved it -
@@ -81,6 +87,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
       text_pct: current.text === null ? "" : String(current.text),
       textures_pct: current.textures === null ? "" : String(current.textures),
     });
+    setPartners(current.partners !== false);
   }, [current]);
 
   useEffect(() => {
@@ -166,6 +173,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
     changelog: meta.changelog || null,
     text_pct: meta.text_pct === "" ? null : Number(meta.text_pct),
     textures_pct: meta.textures_pct === "" ? null : Number(meta.textures_pct),
+    partners,
   });
 
   const variants = () =>
@@ -544,6 +552,23 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                   setErrors((old) => old.filter((x) => x.field !== "email"));
                 }} />
             </Field>
+            <div className="check-row">
+              <label className="check">
+                <input type="checkbox" checked={partners} onChange={(e) => setPartners(e.target.checked)} />
+                Дозволити розміщувати на партнерських платформах
+              </label>
+              {/* outside the label: a tap on «?» must not flip the box */}
+              <span className="tip">
+                <button type="button" className="tip__icon" aria-label="Що таке партнерські платформи" aria-describedby="partners-tip">
+                  ?
+                </button>
+                <span role="tooltip" id="partners-tip" className="tip__body">
+                  Сайти з українськими перекладами, які беруть каталог 3DS UA Hub: зараз це {PARTNER_SITES.join(", ")}, згодом можуть
+                  додатися інші. Вони показують переклад з авторами й посиланням на Hub і роздають архів зі свого сервера. Якщо зняти
+                  галочку, переклад буде лише тут і в застосунку на консолі.
+                </span>
+              </span>
+            </div>
           </div>
           <aside className="preview">
             <div className="small muted strong-caps">ТАК ВИГЛЯДАТИМЕ В КАТАЛОЗІ</div>

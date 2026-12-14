@@ -61,6 +61,8 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       : [];
 
   const meta = JSON.parse(row.meta_json) as SubmissionMeta;
+  // An update decides again: the author may change their mind. Older submissions lack the field: allowed.
+  const partnersAllowed = meta.partners === false ? 0 : 1;
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
   const cia = row.format === "cia";
   if (cia && !row.cia_url) return { ok: false, message: "У заявці немає посилання на CIA." };
@@ -95,11 +97,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
       ? env.DB.prepare(
           `UPDATE translations SET title = ?, version = ?, released_at = ?, description = ?, changelog = ?, authors = ?,
                   authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = ?, icon_sha256 = ?, published = 1,
-                  owner_email = ?, owner_token_hash = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                  partners_allowed = ?, owner_email = ?, owner_token_hash = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
            WHERE slug = ?`,
         ).bind(
           meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog, meta.authors,
-          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, ownerEmail, row.slug,
+          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, partnersAllowed, ownerEmail,
+          row.slug,
         )
       : null;
   // A game already in the catalog keeps its row, so what was set by hand (product code, QR, a
@@ -123,12 +126,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   await env.DB.batch([
     translation ?? env.DB.prepare(
       `INSERT INTO translations (slug, title, kind, version, released_at, description, changelog, authors, authors_url,
-                                 text_pct, textures_pct, banner_sha256, icon_sha256, published, owner_email)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+                                 text_pct, textures_pct, banner_sha256, icon_sha256, published, partners_allowed, owner_email)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     ).bind(
       row.slug, meta.title, cia ? "cia" : "patch", meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog,
       meta.authors, meta.authors_url, meta.text_pct, meta.textures_pct,
-      report.outputs.banner.sha256, report.outputs.icon.sha256, ownerEmail,
+      report.outputs.banner.sha256, report.outputs.icon.sha256, partnersAllowed, ownerEmail,
     ),
     ...(web ? [env.DB.prepare("UPDATE translations SET web_image_sha256 = ?, web_image_type = ? WHERE slug = ?").bind(web.sha256, web.type, row.slug)] : []),
     ...gone.map((v) => env.DB.prepare("DELETE FROM variants WHERE id = ?").bind(v.id)),

@@ -126,6 +126,7 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     `Каталог: <code>${row.slug}</code>`,
     ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
+    ...(meta.partners === false ? ["🚫 Партнерам: ні"] : []),
     s && !cia ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
     "",
     ...(cia ? ciaLines(row, variants) : ["<b>Ігри:</b>", ...(await Promise.all(

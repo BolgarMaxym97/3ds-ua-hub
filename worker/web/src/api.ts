@@ -27,6 +27,7 @@ export interface CatalogItem {
   textures: number | null;
   pinned: boolean;
   installs: number;
+  partners?: boolean; // the author lets partner websites have it; older catalogs lack it
   banner: FileRef | null;
   icon: FileRef | null;
   web_image: FileRef | null; // box art for the website; older catalogs lack it

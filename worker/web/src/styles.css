@@ -187,6 +187,24 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .turnstile { min-height: 65px; color: var(--muted); font-size: 14px; }
 .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--text-2); }
 .check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; }
+/* A hint on hover, and on focus for the keyboard and a tap on a phone. */
+.tip { position: relative; display: inline-flex; flex: none; margin-top: 1px; }
+.tip__icon {
+  width: 20px; height: 20px; padding: 0; border-radius: 50%; cursor: help;
+  border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--muted);
+  font: 600 12px/1 inherit;
+}
+.tip__icon:hover, .tip__icon:focus-visible { color: var(--text); border-color: var(--blue); outline: none; }
+.tip__body {
+  position: absolute; bottom: calc(100% + 8px); right: -8px; z-index: 10;
+  width: max-content; max-width: min(300px, 80vw); padding: 10px 12px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  font-size: 13px; line-height: 1.45; color: var(--text-2);
+  visibility: hidden; opacity: 0; transition: opacity 0.12s;
+}
+.tip:hover .tip__body, .tip:focus-within .tip__body { visibility: visible; opacity: 1; }
 .success { background: #142235; border: 1px solid #1e3a8a; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .submission__head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .submission__title { flex: 1; min-width: 200px; }

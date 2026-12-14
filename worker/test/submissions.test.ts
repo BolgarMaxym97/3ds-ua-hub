@@ -111,6 +111,12 @@ describe("the form", () => {
     const { errors } = checkForm({ meta: { title: "Гра", version: "v1", authors: "", authors_url: "http://x.com", description: "коротко" }, email: "no", variants: [{ tid: "0004003000008F02", region: "EUR" }] });
     expect(errors.map((e) => e.field)).toEqual(expect.arrayContaining(["title", "version", "authors", "authors_url", "description", "email", "variants", "patch", "agree"]));
   });
+
+  it("allows partner websites unless the author unticks the box", async () => {
+    const base = await form();
+    expect(checkForm(base).form?.meta.partners).toBe(true);
+    expect(checkForm({ ...base, meta: { ...base.meta, partners: false } }).form?.meta.partners).toBe(false);
+  });
 });
 
 describe("submissions", () => {
