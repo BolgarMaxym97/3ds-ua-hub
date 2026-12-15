@@ -124,6 +124,7 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     `${row.kind === "update" ? "🔄 Оновлення" : "🆕"}${cia ? " 📦 CIA" : ""} <b>${escape(meta.title)}</b> v${escape(meta.version)} · #${row.id}`,
     `Автори: ${escape(meta.authors)}${meta.authors_url ? ` · ${escape(meta.authors_url)}` : ""}`,
     `Каталог: <code>${row.slug}</code>`,
+    ...(row.email ? [`Пошта: ${escape(row.email)}`] : []),
     ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
     ...(meta.partners === false ? ["🚫 Партнерам: ні"] : []),

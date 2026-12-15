@@ -293,6 +293,7 @@ describe("moderation", () => {
     const text = (tg[1].body as { text: string }).text;
     expect(text).toContain(`#${id}`);
     expect(text).toContain("гра v1.1.0");
+    expect(text).toContain("Пошта: author@example.com");
     expect(text).toContain("&lt;b&gt;code.ips&lt;/b&gt;"); // the form's and the checker's text never becomes markup
     expect(text).toMatch(/\/v1\/mod\/[0-9a-f]{16}\/0004000000053F00\.zip\?e=\d+&s=[0-9a-f]{64}/);
     expect(JSON.stringify((tg[1].body as { reply_markup: unknown }).reply_markup)).toContain(`pub:${id}`);
