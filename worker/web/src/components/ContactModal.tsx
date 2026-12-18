@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { CONTACTS } from "../contacts";
+import { Link } from "../router";
 
 export interface ContactReason {
   title: string;
@@ -35,6 +36,14 @@ export function ContactModal({ reason, onClose }: { reason: ContactReason; onClo
           </button>
         </div>
         <p className="muted">{reason.text}</p>
+        <Link
+          href={`/feedback?k=site${reason.code ? `&code=${encodeURIComponent(reason.code)}` : ""}`}
+          className="button"
+          onClick={() => dialog.current?.close()}
+        >
+          Описати проблему у формі
+        </Link>
+        <p className="small muted">Або напишіть мені напряму:</p>
         <ContactLinks />
         {reason.code && (
           <p className="small muted">

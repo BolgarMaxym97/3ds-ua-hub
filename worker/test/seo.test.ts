@@ -81,6 +81,14 @@ describe("website pages for search engines", () => {
     }
   });
 
+  it("serves the feedback form as a page", async () => {
+    const response = await SELF.fetch(`${ORIGIN}/feedback?k=translation&t=kirby`);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("<title>Повідомити про проблему — 3DS UA Hub</title>");
+    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/feedback">`);
+  });
+
   it("keeps personal pages out of the index", async () => {
     const html = await (await SELF.fetch(`${ORIGIN}/my`)).text();
     expect(html).toContain('<meta name="robots" content="noindex">');
@@ -92,6 +100,7 @@ describe("website pages for search engines", () => {
     expect(sitemap).toContain(`<loc>${ORIGIN}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/install</loc>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/support</loc>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/feedback</loc>`);
     expect(sitemap).not.toContain("hidden");
 
     const robots = await (await SELF.fetch(`${ORIGIN}/robots.txt`)).text();

@@ -2,6 +2,7 @@ import { cachedCatalog } from "./catalog";
 import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
+import { handleFeedback, sweepFeedbackSends } from "./feedback";
 import { serveCatalogFile } from "./files";
 import { checkGameShelf, handleImport } from "./gameshelf";
 import { outbound } from "./outbound";
@@ -20,6 +21,7 @@ import { checkLinks } from "./links";
 // GET      /v1/health   - "ok", for checking a console can reach the Worker at all
 // /v1/upload/status, /v1/submissions/* - translations people upload through the website - submissions.ts
 // POST /v1/owners/code, /v1/owners/verify - the owner's email confirms an update - owner.ts
+// GET|POST /v1/feedback - the feedback form: to the moderator's Telegram and the translation's owner - feedback.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // /v1/import/gs/* - the GitHub Action importing a Game Shelf translation, signed - gameshelf.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
@@ -52,6 +54,10 @@ export default {
       const response = await handleOwners(request, env, outbound(env));
       if (response) return response;
     }
+    if (pathname === "/v1/feedback") {
+      const response = await handleFeedback(request, env, outbound(env));
+      if (response) return response;
+    }
     if (pathname.startsWith("/v1/import/")) {
       const response = await handleImport(request, env, outbound(env));
       if (response) return response;
@@ -69,9 +75,10 @@ export default {
 
   // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2,
   // forgets partners' usage older than 90 days, imports new translations from Game Shelf, tries
-  // the CIA links not tried for a day.
+  // the CIA links not tried for a day, forgets the feedback letters' counts of days gone by.
   async scheduled(_controller, env): Promise<void> {
     await sweep(env, outbound(env));
+    await sweepFeedbackSends(env.DB);
     await sweepPartnerUsage(env.DB);
     await checkGameShelf(env, outbound(env));
     await checkLinks(env, outbound(env));

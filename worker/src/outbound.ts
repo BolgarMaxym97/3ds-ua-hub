@@ -9,7 +9,7 @@ export interface Outbound {
   // A GET to an author's server: the CIA a submission links to (src/link.ts).
   link: Upstream;
   verifyTurnstile(token: string, ip: string | null): Promise<boolean>;
-  sendEmail(to: string, subject: string, text: string): Promise<void>;
+  sendEmail(to: string, subject: string, text: string, options?: EmailOptions): Promise<void>;
   // Starts the GitHub Action on a submission; "skipped" without a token (local dev).
   dispatchValidation(id: string): Promise<"ok" | "skipped" | "failed">;
   // Starts the GitHub Action that makes a submission from a Game Shelf translation.
@@ -18,6 +18,11 @@ export interface Outbound {
   gameshelf(path: string, headers?: Record<string, string>): Promise<Response | null>;
   // One Bot API call; null without a token (local dev) or when Telegram says no.
   telegram(method: string, body: Record<string, unknown> | FormData): Promise<unknown>;
+}
+
+export interface EmailOptions {
+  replyTo?: string; // where the recipient's reply goes; without it, to EMAIL_FROM
+  attachments?: { name: string; content: Uint8Array }[];
 }
 
 const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -41,7 +46,7 @@ export function outbound(env: Env): Outbound {
     },
 
     // Without a key (local dev) letters are skipped: the cookie and the status page still work.
-    async sendEmail(to, subject, text) {
+    async sendEmail(to, subject, text, options = {}) {
       if (!env.BREVO_API_KEY) return;
       const response = await fetch(BREVO, {
         method: "POST",
@@ -51,6 +56,8 @@ export function outbound(env: Env): Outbound {
           to: [{ email: to }],
           subject,
           textContent: text,
+          ...(options.replyTo ? { replyTo: { email: options.replyTo } } : {}),
+          ...(options.attachments?.length ? { attachment: options.attachments.map((a) => ({ name: a.name, content: base64(a.content) })) } : {}),
         }),
       });
       if (!response.ok) console.error(`brevo ${response.status}`); // the status code only: no address in the log
@@ -97,4 +104,10 @@ async function dispatch(env: Env, event: string, payload: Record<string, unknown
   });
   if (response.status !== 204) console.error(`github dispatch ${event} ${response.status}`);
   return response.status === 204 ? "ok" : "failed";
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }

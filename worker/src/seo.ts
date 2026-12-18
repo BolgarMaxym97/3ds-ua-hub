@@ -38,7 +38,7 @@ interface Page {
 
 // The routes worker/web/src/App.tsx knows; wrangler.jsonc "run_worker_first" sends them here.
 // /3ds and /3ds/* are the addresses the site had before it moved to the root: kept for old links.
-const PAGES = new Set(["/", "/install", "/translators", "/upload", "/support", "/my"]);
+const PAGES = new Set(["/", "/install", "/translators", "/upload", "/support", "/my", "/feedback"]);
 
 export function isPage(pathname: string): boolean {
   return (
@@ -126,6 +126,7 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
     ["/translators", undefined],
     ["/upload", undefined],
     ["/support", undefined],
+    ["/feedback", undefined],
     ...list.map((i): [string, string] => [`/t/${i.slug}`, i.updated.slice(0, 10)]),
   ];
   const body = `<?xml version="1.0" encoding="UTF-8"?>
@@ -175,6 +176,11 @@ function describe(path: string, list: Item[]): Page {
         "Підтримайте 3DS UA Hub і українські переклади ігор для Nintendo 3DS донатом на банку monobank.",
         "Підтримати проєкт",
         "3DS UA Hub безкоштовний. Донат на банку monobank допомагає перекладати нові ігри й тримати сервіс.");
+    case "/feedback":
+      return simple(path, `Повідомити про проблему — ${SITE}`,
+        "Знайшли помилку в застосунку 3DS UA Hub, на сайті чи в українському перекладі гри? Опишіть її й додайте скріншоти: заявка піде розробнику та автору перекладу.",
+        "Повідомити про проблему",
+        "Оберіть, чого стосується проблема, опишіть її й додайте скріншоти.");
     case "/my":
       return { ...simple(path, `Мої заявки — ${SITE}`, "Заявки на додавання перекладів, надіслані з цього браузера.", "Мої заявки", ""), index: false };
   }

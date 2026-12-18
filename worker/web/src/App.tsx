@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ContactLinks, ContactModal, type ContactReason } from "./components/ContactModal";
 import { Header } from "./components/Header";
 import { Catalog } from "./pages/Catalog";
+import { Feedback } from "./pages/Feedback";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
 import { Translation } from "./pages/Translation";
 import { Install } from "./pages/Install";
@@ -21,6 +22,7 @@ const TITLES: Record<string, string> = {
   "/upload": "Додати свій український переклад гри для Nintendo 3DS",
   "/my": "Мої заявки — 3DS UA Hub",
   "/support": "Підтримати проєкт — 3DS UA Hub",
+  "/feedback": "Повідомити про проблему — 3DS UA Hub",
 };
 
 export function App() {
@@ -47,7 +49,13 @@ export function App() {
       <Page path={path} onContact={setContact} />
       <footer className="footer">
         <div className="footer__inner">
-          <p className="small muted">Щось не працює або є питання? Напишіть мені:</p>
+          <div className="footer__feedback">
+            <p className="small muted">Щось не працює або є питання?</p>
+            <Link href="/feedback" className="button button--small">
+              Повідомити про проблему
+            </Link>
+          </div>
+          <p className="small muted">Або напишіть мені напряму:</p>
           <ContactLinks />
           <div className="footer__bottom small muted">
             <span>© {new Date().getFullYear()} Max Bolhar</span>
@@ -74,6 +82,8 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   if (path === "/install") return <Install />;
   if (path === "/translators") return <Translators />;
   if (path === "/support") return <Support />;
+  // keyed by the query: a link from the error dialog or a translation's page starts a fresh form.
+  if (path === "/feedback") return <Feedback key={location.search} api={API} />;
   if (path === "/my") return <MySubmissions api={API} onContact={onContact} />;
   const submission = /^\/submission\/([0-9a-f]{16})$/.exec(path);
   if (submission) return <SubmissionPage api={API} id={submission[1]} onContact={onContact} />;

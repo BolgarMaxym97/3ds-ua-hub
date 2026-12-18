@@ -164,6 +164,18 @@ npx wrangler d1 execute 3ds-ua-hub --remote --command \
   "DELETE FROM gameshelf_items WHERE gs_id = 231; UPDATE gameshelf_state SET etag = NULL"
 ```
 
+## Форма «Повідомити про проблему» (/feedback)
+
+Заявки ніде не зберігаються: Worker (`src/feedback.ts`) одразу шле їх у Telegram того самого
+бота (`TG_BOT_TOKEN`, `ADMIN_TG_ID`), а заявку про переклад з `owner_email` ще й листом автору
+(Brevo, Reply-To на пошту людини, якщо вона її вказала). Листів авторам не більше 10 на переклад
+і 50 на все за добу, лічильник у `feedback_sends`. Turnstile той самий, що й у формі завантаження.
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0018_feedback_sends.sql ✅
+npx wrangler deploy
+```
+
 ## Чому HTTP, а не HTTPS
 
 Вбудований TLS 3DS не може підключитися до workers.dev, це перевірено на 3ds-ua-stats. Тому
