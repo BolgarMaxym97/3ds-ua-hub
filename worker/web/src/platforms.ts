@@ -1,5 +1,5 @@
-// The tabs in the header. This site is the 3DS hub, at the root; PS Vita gets a site of its own
-// (url), shown as "скоро" until it opens.
+// The tabs in the header. This site is the 3DS hub, at the root; PS Vita has a site of its own (url).
+// A hub not open yet has api null and is shown as "скоро".
 export interface Platform {
   id: string;
   title: string;
@@ -9,5 +9,5 @@ export interface Platform {
 
 export const PLATFORMS: readonly Platform[] = [
   { id: "3ds", title: "3DS UA HUB", url: "/", api: "/v1" },
-  { id: "vita", title: "PS Vita UA HUB", url: "https://psvita-ua-hub.bolgar-maxym.workers.dev", api: null },
+  { id: "vita", title: "PS Vita UA HUB", url: "https://psvita-ua-hub.bolgar-maxym.workers.dev", api: "/v1" },
 ];
