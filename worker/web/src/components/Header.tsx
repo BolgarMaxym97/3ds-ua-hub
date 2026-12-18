@@ -149,9 +149,10 @@ function shortTitle(p: Platform): string {
 function FeedbackIcon({ accent = false }: { accent?: boolean }) {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={accent ? "#facc15" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z" />
+      {/* a round speech bubble centred on 12,12 (its tail out to the corner), the "!" on the same axis */}
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
       <path d="M12 8v4" />
-      <path d="M12 15.5h.01" />
+      <path d="M12 16h.01" />
     </svg>
   );
 }
