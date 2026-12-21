@@ -153,12 +153,10 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const archiveReady = cia ? ciaUrl.trim() !== "" && !ciaProblem : !!patch?.check && patch.check.tids.length > 0;
   const filesReady =
     archiveReady && !!icon?.check && !!banner?.check && (!web || !!web.check) && shots.every((s) => s.check) && !issues.some((i) => i.level === "error");
-  // code.ips is made for one build of the game's code: then the version must be said, 0 included.
+  // code.ips is usually made for one build of the game's code, so the form asks for the version; empty stays
+  // allowed for a code.ips that sorts out the game's versions itself (the moderator sees «гра будь-яка»).
   const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
-  const versionOk = (tid: string) => {
-    const v = parseGameVersion(versions[tid]);
-    return v !== false && !(needsVersion && v === null);
-  };
+  const versionOk = (tid: string) => parseGameVersion(versions[tid]) !== false;
   const qrProblem = (tid: string) => qrUrlProblem((qrUrls[tid] ?? "").trim());
   const regionsReady = filesReady && (cia || patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid) && !qrProblem(tid)));
 
@@ -471,9 +469,10 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
               <p className="small muted">
                 {needsVersion ? (
                   <>
-                    В архіві є <b>code.ips</b>, а він зроблений під конкретну версію коду гри, тож вкажіть її: <b>0</b> — гра без оновлень, інакше —
+                    В архіві є <b>code.ips</b>, а він зазвичай зроблений під конкретну версію коду гри, тож вкажіть її: <b>0</b> — гра без оновлень, інакше —
                     як показує FBI → Titles → оновлення гри (0004000E…) → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть
-                    поставити патч на іншу версію: так code.ips не зламає гру.
+                    поставити патч на іншу версію: так code.ips не зламає гру. Лишайте порожнім, лише якщо ваш code.ips сам працює на будь-якій версії гри
+                    (перевірено з оновленням і без).
                   </>
                 ) : (
                   <>
