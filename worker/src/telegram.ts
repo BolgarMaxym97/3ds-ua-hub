@@ -131,6 +131,7 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     ...(row.email ? [`Пошта: ${escape(row.email)}`] : []),
     ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
     ...(keepsPictures(row) ? ["Назва, опис, картинки й версії гри лишаються як у каталозі."] : []),
+    ...(meta.older_version ? [`⚠️ На Game Shelf версія ${escape(meta.older_version)}, менша за нашу: можливо, файл старіший.`] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
     ...(meta.partners === false ? ["🚫 Партнерам: ні"] : []),
     s && !cia ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",

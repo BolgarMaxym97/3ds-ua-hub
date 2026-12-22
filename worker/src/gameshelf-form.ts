@@ -62,20 +62,34 @@ export function regionOf(region: string | null, product: string | null): Region 
 
 // The form wants 1.0 or 1.0.0; teams write "v1.2", "1.0.1", "beta 2" or nothing.
 export function versionOf(version: string | null): string {
+  return readVersion(version) ?? "1.0";
+}
+
+function readVersion(version: string | null): string | null {
   const text = (version ?? "").trim().replace(/^v\.?\s*/i, "");
-  return /^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$/.test(text) ? text : /^\d{1,4}$/.test(text) ? `${text}.0` : "1.0";
+  return /^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$/.test(text) ? text : /^\d{1,4}$/.test(text) ? `${text}.0` : null;
+}
+
+const numbers = (version: string) => version.split(".").map((n) => Number.parseInt(n, 10) || 0);
+
+// Below 0: a is older than b.
+function compareVersions(a: string, b: string): number {
+  const [x, y] = [numbers(a), numbers(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+
+// Game Shelf's version when it is plainly lower than ours: the file there may be an older one.
+export function olderVersion(ours: string, theirs: string | null): string | null {
+  const version = readVersion(theirs);
+  return version !== null && compareVersions(version, ours) < 0 ? version : null;
 }
 
 // The version an update gets. The app offers an update only for a greater one, and a version's files
 // are cached for good, but teams replace a file and leave the version: then ours grows by one.
 export function nextVersion(ours: string, theirs: string): string {
-  const parse = (v: string) => v.split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const [a, b] = [parse(ours), parse(theirs)];
-  for (let i = 0; i < 3; i++) {
-    const diff = (b[i] ?? 0) - (a[i] ?? 0);
-    if (diff > 0) return theirs;
-    if (diff < 0) break;
-  }
+  if (compareVersions(theirs, ours) > 0) return theirs;
+  const a = numbers(ours);
   return `${a[0]}.${a[1] ?? 0}.${(a[2] ?? 0) + 1}`;
 }
 
@@ -145,6 +159,16 @@ export function repack(item: GsFullItem, archives: Map<string, Uint8Array>): Uin
     if (count === 0) throw new ImportError(`${tid}: під «${root}» в архіві немає файлів.`);
   }
   return zipSync(out, { level: 6 });
+}
+
+// Do two zips hold the same files? Folders, order and compression do not count.
+export function sameFiles(a: Uint8Array, b: Uint8Array): boolean {
+  const files = (zip: Uint8Array) => Object.entries(unzipSync(zip)).filter(([name]) => !name.endsWith("/"));
+  const [ours, theirs] = [new Map(files(a)), files(b)];
+  return ours.size === theirs.length && theirs.every(([name, bytes]) => {
+    const other = ours.get(name);
+    return other !== undefined && other.byteLength === bytes.byteLength && other.every((v, i) => v === bytes[i]);
+  });
 }
 
 // Screenshots of the translation first, then of the game; captions the app cannot draw go.

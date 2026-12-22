@@ -12,10 +12,10 @@
 
 import sharp, { type Sharp } from "sharp";
 import { EMPTY_SHA256, signRequest } from "../src/action-auth";
-import { ImportError, metaOf, repack, shotsOf, variantsOf, type GsFullItem } from "../src/gameshelf-form";
+import { ImportError, metaOf, repack, sameFiles, shotsOf, variantsOf, type GsFullItem } from "../src/gameshelf-form";
 import { IMAGES, WEB_IMAGE } from "../src/validate/content";
 import { MAX_PATCH_BYTES } from "../src/submission-form";
-import { sha256 } from "../src/validate/deep";
+import { deepCheck, sha256 } from "../src/validate/deep";
 
 const hub = (process.env.HUB_URL ?? "").replace(/\/+$/, "");
 const gsId = process.env.GS_ID ?? "";
@@ -108,6 +108,25 @@ async function build(item: GsFullItem): Promise<Parts> {
   return { patch, icon, banner, shots, web };
 }
 
+// An update that brings what consoles already get: the same games with the same files. The new zips
+// are made as the check makes them; one it would refuse goes on, for the check to say why.
+async function unchanged(current: { tid: string; key: string; sha256: string }[], parts: Parts): Promise<boolean> {
+  if (current.length === 0) return false;
+  const next = await deepCheck(parts.patch, parts.icon, parts.banner);
+  if (!next.ok || next.variants.length !== current.length) return false;
+  for (const ours of current) {
+    const theirs = next.variants.find((v) => v.tid === ours.tid);
+    if (!theirs) return false;
+    if (theirs.sha256 === ours.sha256) continue;
+    const response = await fetch(`${hub}/v1/f/${ours.key}`);
+    if (!response.ok) throw new Error(`${ours.key}: HTTP ${response.status}`); // the Cron tries again
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if ((await sha256(bytes)) !== ours.sha256) throw new Error(`${ours.key}: not the file the catalog names`);
+    if (!sameFiles(bytes, theirs.bytes)) return false;
+  }
+  return true;
+}
+
 async function declared(bytes: Uint8Array) {
   return { size: bytes.byteLength, sha256: await sha256(bytes) };
 }
@@ -118,7 +137,7 @@ async function main(): Promise<void> {
     console.log(`${gsId}: ${response.status} ${await response.text()}`); // done already, or gone
     return;
   }
-  const item = (await response.json()) as GsFullItem;
+  const item = (await response.json()) as GsFullItem & { current: { tid: string; key: string; sha256: string }[] };
   console.log(`${gsId}: ${item.title} r${item.revision}`);
 
   let parts: Parts;
@@ -143,6 +162,12 @@ async function main(): Promise<void> {
       return;
     }
     process.exit(1);
+  }
+
+  if (await unchanged(item.current, parts)) {
+    const done = await signed("POST", `${base}/result`, JSON.stringify({ unchanged: true, revision: item.revision }));
+    console.log(`${gsId}: the same files as in the catalog, no update: ${done.status} ${await done.text()}`);
+    return;
   }
 
   const created = await signed("POST", `${base}/submission`, JSON.stringify(form));

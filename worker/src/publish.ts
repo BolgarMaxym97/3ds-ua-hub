@@ -55,6 +55,11 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   if (row.kind === "update" && !sameOwner(existing, row, ownerEmail)) {
     return { ok: false, message: `Переклад ${row.slug} зник або змінив власника.` };
   }
+  if (row.kind === "update" && row.source === "gameshelf") {
+    const tids = (JSON.parse(row.variants_json) as SubmissionVariant[]).map((v) => v.tid);
+    const problem = await gameShelfUpdateProblem(env.DB, row.gs_id ?? 0, row.slug, tids);
+    if (problem) return { ok: false, message: problem };
+  }
   const old =
     row.kind === "update"
       ? (await env.DB.prepare("SELECT id, title_id, file_key FROM variants WHERE slug = ?").bind(row.slug).all<{ id: number; title_id: string; file_key: string }>()).results
@@ -199,6 +204,27 @@ function sameOwner(
   if (row.source === "gameshelf") return existing.owner_email === null && existing.owner_token_hash === null;
   if (ownerEmail === null) return false;
   return existing.owner_email !== null ? existing.owner_email === ownerEmail : existing.owner_token_hash === row.token_hash;
+}
+
+// Why files from Game Shelf cannot become an update of this translation, or null. Asked when the
+// submission is made and again when it is published: the catalog may change in between.
+export async function gameShelfUpdateProblem(db: D1Database, gsId: number, slug: string, tids: string[]): Promise<string | null> {
+  const [ours, item, games] = await Promise.all([
+    db.prepare("SELECT kind, owner_email, owner_token_hash FROM translations WHERE slug = ?").bind(slug)
+      .first<{ kind: string; owner_email: string | null; owner_token_hash: string | null }>(),
+    db.prepare("SELECT status, linked_slug FROM gameshelf_items WHERE gs_id = ?").bind(gsId).first<{ status: string; linked_slug: string | null }>(),
+    db.prepare("SELECT slug, title_id FROM variants").all<{ slug: string; title_id: string }>(),
+  ]);
+  if (!ours) return `Оновлення: перекладу ${slug} уже немає в каталозі.`;
+  if (ours.kind !== "patch") return `Оновлення: ${slug} у каталозі як CIA.`;
+  if (ours.owner_email !== null || ours.owner_token_hash !== null) return `Оновлення: у перекладу ${slug} є власник, він оновлює його через сайт.`;
+  if (item && (item.linked_slug === null ? item.status === "skipped" : item.linked_slug !== slug)) return `Оновлення: ${slug} більше не прив'язано до Game Shelf #${gsId}.`;
+
+  const own = games.results.filter((v) => v.slug === slug).map((v) => v.title_id);
+  const lost = own.filter((tid) => !tids.includes(tid));
+  if (lost.length > 0) return `Оновлення прибрало б ігри, які є в каталозі: ${lost.join(", ")}.`;
+  const taken = games.results.find((v) => v.slug !== slug && !own.includes(v.title_id) && tids.includes(v.title_id));
+  return taken ? `Оновлення: гра ${taken.title_id} уже є в перекладі ${taken.slug}.` : null;
 }
 
 // R2 has no copy in the Workers binding: the bytes stream through, and R2 checks the sha256 again.

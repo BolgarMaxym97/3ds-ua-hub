@@ -3,7 +3,7 @@ import { strFromU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { signRequest } from "../src/action-auth";
 import { checkGameShelf, handleImport } from "../src/gameshelf";
-import { metaOf, nextVersion, regionOf, repack, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
+import { metaOf, nextVersion, olderVersion, regionOf, repack, sameFiles, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
 import type { Outbound } from "../src/outbound";
 import { checkForm } from "../src/submission-form";
 
@@ -227,6 +227,99 @@ describe("a new file of a known translation", () => {
   });
 });
 
+describe("a translation linked by hand", () => {
+  const GAME = item(1).variants[0].tid;
+  const translation = (slug: string, tid: string, kind = "patch") =>
+    env.DB.batch([
+      env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published, authors) VALUES (?, 'Our title', ?, '1.0.2', 1, 'Ми <3')").bind(slug, kind),
+      env.DB.prepare("INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256) VALUES (?, 'EUR', ?, ?, 1, ?)").bind(slug, tid, `${slug}/patch/1.0.2/eur.zip`, SHA),
+    ]);
+  const link = (id: number, slug: string) =>
+    env.DB.batch([
+      env.DB.prepare("UPDATE gameshelf_items SET linked_slug = ?, revision = 0 WHERE gs_id = ?").bind(slug, id),
+      env.DB.prepare("UPDATE gameshelf_state SET etag = NULL"),
+    ]);
+  const linkOf = (id: number) => env.DB.prepare("SELECT status, revision, linked_slug FROM gameshelf_items WHERE gs_id = ?").bind(id).first();
+
+  beforeEach(async () => {
+    await translation("ours", GAME);
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    expect((await statusOf(1))?.status).toBe("skipped");
+  });
+
+  it("starts from the file that is there now, then takes the next one", async () => {
+    await link(1, "ours");
+    const first = fake(catalogOf([item(1, { revision: 700 })]));
+    await checkGameShelf(env, first.out);
+    expect(first.dispatched).toEqual([]);
+    expect(await linkOf(1)).toEqual({ status: "skipped", revision: 700, linked_slug: "ours" });
+    expect(first.messages).toHaveLength(1);
+    expect(first.messages[0]).toContain("Game Shelf #1: Game 1 · Max Bolhar · v1.2");
+    expect(first.messages[0]).toContain("Our title · Ми &lt;3 · 1.0.2");
+
+    const same = fake(catalogOf([item(1, { revision: 700 })]));
+    await checkGameShelf(env, same.out);
+    expect([same.dispatched, same.messages]).toEqual([[], []]);
+
+    const next = fake(catalogOf([item(1, { revision: 701 })]));
+    await checkGameShelf(env, next.out);
+    expect(next.dispatched).toEqual([1]);
+    const sent = (await (await signed("GET", "/v1/import/gs/1")).json()) as { current: unknown };
+    expect(sent.current).toEqual([{ tid: GAME, key: "ours/patch/1.0.2/eur.zip", sha256: SHA }]);
+  });
+
+  it("takes the link back when the games differ", async () => {
+    await env.DB.prepare("UPDATE variants SET title_id = '00040000000AAA00' WHERE slug = 'ours'").run();
+    await link(1, "ours");
+    const f = fake(catalogOf([item(1)]));
+    await checkGameShelf(env, f.out);
+    expect(await linkOf(1)).toEqual({ status: "skipped", revision: 501, linked_slug: null });
+    expect(f.messages[0]).toContain("ігри не збігаються");
+    const later = fake(catalogOf([item(1, { revision: 900 })]));
+    await checkGameShelf(env, later.out);
+    expect(later.dispatched).toEqual([]);
+  });
+
+  it("is refused by the database when it could go wrong", async () => {
+    await expect(link(1, "no-such")).rejects.toThrow("no such translation");
+    await expect(env.DB.prepare("UPDATE gameshelf_items SET linked_slug = 'ours' WHERE gs_id = 1").run()).rejects.toThrow("revision = 0");
+    await translation("app", "00040000000BBB00", "cia");
+    await expect(link(1, "app")).rejects.toThrow("is a CIA");
+    await env.DB.prepare("UPDATE translations SET owner_token_hash = ? WHERE slug = 'ours'").bind(SHA).run();
+    await expect(link(1, "ours")).rejects.toThrow("has an owner");
+    await env.DB.prepare("UPDATE translations SET owner_token_hash = NULL").run();
+    await env.DB.prepare("UPDATE gameshelf_items SET status = 'submitted'").run();
+    await expect(link(1, "ours")).rejects.toThrow("only a skipped item");
+  });
+
+  it("gives a translation one Game Shelf id only", async () => {
+    await checkGameShelf(env, fake(catalogOf([item(1), item(2, { variants: item(1).variants })], '"e3"')).out);
+    await link(1, "ours");
+    await expect(link(2, "ours")).rejects.toThrow("UNIQUE");
+    // or one that came from another id in the first place
+    await env.DB.batch([
+      env.DB.prepare("UPDATE gameshelf_items SET linked_slug = NULL, status = 'submitted' WHERE gs_id = 1"),
+      env.DB.prepare(
+        `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256, banner_size, banner_sha256, token_hash, ip_hash, source, gs_id)
+         VALUES ('${"c".repeat(16)}', 'new', 'ours', 'published', '{}', '[]', 1, '${SHA}', 1, '${SHA}', 1, '${SHA}', 't', 'gameshelf', 'gameshelf', 1)`,
+      ),
+    ]);
+    await expect(link(2, "ours")).rejects.toThrow("another Game Shelf id");
+  });
+
+  it("makes no submission from the same files, and waits for the next", async () => {
+    await link(1, "ours");
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    await checkGameShelf(env, fake(catalogOf([item(1, { revision: 700 })])).out);
+    expect((await signed("POST", "/v1/import/gs/1/result", JSON.stringify({ unchanged: true, revision: 700 }))).status).toBe(200);
+    expect(await statusOf(1)).toMatchObject({ status: "submitted", note: "Без змін: ті самі файли, що в каталозі." });
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM submissions").first()).toEqual({ n: 0 });
+    const next = fake(catalogOf([item(1, { revision: 701 })]));
+    await checkGameShelf(env, next.out);
+    expect(next.dispatched).toEqual([1]);
+  });
+});
+
 describe("the Action's side", () => {
   beforeEach(async () => {
     await checkGameShelf(env, fake(catalogOf([item(7)])).out);
@@ -309,6 +402,23 @@ describe("turning an item into the form", () => {
     expect(nextVersion("1.2", "1.2")).toBe("1.2.1");
     expect(nextVersion("1.2.1", "1.2")).toBe("1.2.2");
     expect(nextVersion("2.0", "1.9.9")).toBe("2.0.1");
+  });
+
+  it("tells an older version from Game Shelf", () => {
+    expect(olderVersion("1.0.2", "v1.0.1")).toBe("1.0.1");
+    expect(olderVersion("1.0.2", "1.0.2")).toBeNull();
+    expect(olderVersion("1.0.2", "1.1")).toBeNull();
+    expect(olderVersion("1.0.2", "beta")).toBeNull();
+    expect(olderVersion("1.0.2", null)).toBeNull();
+  });
+
+  it("compares archives by their files, not by how they are packed", () => {
+    const zip = (files: Record<string, string>, level: 0 | 9 = 9) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, bytes(v)])) as Zippable, { level });
+    const ours = zip({ "code.ips": "PATCH", "romfs/a": "aaaa" });
+    expect(sameFiles(ours, zip({ "romfs/": "", "romfs/a": "aaaa", "code.ips": "PATCH" }, 0))).toBe(true);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH", "romfs/a": "aaab" }))).toBe(false);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH" }))).toBe(false);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH", "romfs/a": "aaaa", "romfs/b": "" }))).toBe(false);
   });
 
   it("passes the website's form rules", () => {

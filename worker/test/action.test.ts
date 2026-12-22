@@ -526,6 +526,59 @@ describe("updates from Game Shelf", () => {
     await expect(validating({ gs_id: GS, revision: 3, meta: meta("1.4", "Game") })).rejects.toThrow("UPDATE");
   });
 
+  // Added by hand, then linked to a Game Shelf id; its next file is in the queue.
+  async function linked() {
+    const id = await reviewed();
+    await tap(`pub:${id}`);
+    const slug = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!.slug;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE translations SET owner_email = NULL, version = '1.0.2', authors = 'Max · Claude' WHERE slug = ?").bind(slug),
+      env.DB.prepare("INSERT OR REPLACE INTO gameshelf_items (gs_id, revision, slug, title, status) VALUES (?, 1, 'g', 'G', 'skipped')").bind(GS),
+      env.DB.prepare("UPDATE gameshelf_items SET linked_slug = ?, revision = 0 WHERE gs_id = ?").bind(slug, GS),
+      env.DB.prepare("UPDATE gameshelf_items SET revision = 5, status = 'queued', item_json = '{\"version\":\"v1.0.1\"}' WHERE gs_id = ?").bind(GS),
+    ]);
+    return slug;
+  }
+  const next = { gs_id: GS, revision: 5, meta: meta("1.0.1", "Quite Another Title") };
+
+  it("updates a linked translation in place: one entry, its own authors, a warning about an older version", async () => {
+    const slug = await linked();
+    tg.length = 0;
+    const id = await reviewed(next);
+    expect((tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text).toContain("На Game Shelf версія 1.0.1, менша за нашу");
+    await tap(`pub:${id}`);
+    const { results } = await env.DB.prepare("SELECT slug, version, authors FROM translations").all();
+    expect(results).toEqual([{ slug, version: "1.0.3", authors: "Max · Claude" }]);
+    expect((await env.DB.prepare("SELECT slug, title_id FROM variants").all()).results).toEqual([{ slug, title_id: TID }]);
+  });
+
+  it("will not publish once unlinked", async () => {
+    await linked();
+    const id = await reviewed(next);
+    await env.DB.prepare("UPDATE gameshelf_items SET linked_slug = NULL, status = 'skipped'").run();
+    await tap(`pub:${id}`);
+    expect((await status(id))?.status).toBe("review");
+  });
+
+  it("will not drop a game the translation has, nor take one from another", async () => {
+    const slug = await linked();
+    const add = (to: string, tid: string) =>
+      env.DB.prepare("INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256) VALUES (?, 'USA', ?, ?, 1, ?)").bind(to, tid, `${to}/patch/1.0/usa.zip`, "a".repeat(64)).run();
+    await add(slug, "0004000000054000");
+    await expect(validating(next)).rejects.toThrow("UPDATE");
+    expect(await env.DB.prepare("SELECT status, note FROM gameshelf_items").first()).toEqual({ status: "failed", note: "Оновлення прибрало б ігри, які є в каталозі: 0004000000054000." });
+
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM variants WHERE title_id = '0004000000054000'"),
+      env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('other', 'Other', 'patch', '1.0', 1)"),
+      env.DB.prepare("UPDATE gameshelf_items SET status = 'queued', item_json = '{}'"),
+    ]);
+    await add("other", "0004000000054000");
+    const both = { ...next, variants: [{ tid: TID, region: "EUR" }, { tid: "0004000000054000", region: "USA" }] };
+    await expect(validating(both)).rejects.toThrow("UPDATE");
+    expect(await env.DB.prepare("SELECT note FROM gameshelf_items").first()).toEqual({ note: "Оновлення: гра 0004000000054000 уже є в перекладі other." });
+  });
+
   it("refuses a file replaced while it was imported, and leaves the new one queued", async () => {
     await published();
     await queue(3);

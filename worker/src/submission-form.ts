@@ -25,6 +25,7 @@ export interface SubmissionMeta {
   // «Дозволити розміщувати на партнерських платформах»: false keeps it out of /v1/partner/*.
   // Submissions sent before the box existed lack it, and count as allowed.
   partners: boolean;
+  older_version?: string; // an update from Game Shelf whose version there is lower than ours: a warning for the moderator
 }
 
 export interface SubmissionVariant {
