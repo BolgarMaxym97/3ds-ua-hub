@@ -100,6 +100,27 @@ export function uploadPart(api: string, id: string, token: string, part: UploadP
   });
 }
 
+// Tells the Worker about a failure it did not see itself, for the moderator to find later. The
+// connection may still be down, so it tries a few times; nobody waits for it.
+export async function reportProblem(api: string, id: string, token: string, step: UploadPart | "finalize", sent: number, error: unknown): Promise<void> {
+  const code = error instanceof ApiError ? error.code : "UNKNOWN";
+  if (error instanceof ApiError && error.status > 0 && !code.startsWith("HTTP_")) return; // the Worker's own answer
+  for (const seconds of [0, 5, 30]) {
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    try {
+      await request<null>(`${api}/submissions/${id}/problem`, {
+        method: "POST",
+        keepalive: true, // the page may be closed right after the error
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ code, step, sent }),
+      });
+      return;
+    } catch (e) {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) return;
+    }
+  }
+}
+
 export function finalizeSubmission(api: string, id: string, token: string) {
   return request<{ status: string; issues?: Issue[] }>(`${api}/submissions/${id}/finalize`, {
     method: "POST",

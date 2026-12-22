@@ -90,6 +90,10 @@ async function uploadAll(id: string, token: string, patch = PATCH) {
   }
 }
 
+async function uploadError(id: string): Promise<string | null> {
+  return (await env.DB.prepare("SELECT upload_error FROM submissions WHERE id = ?").bind(id).first<{ upload_error: string | null }>())!.upload_error;
+}
+
 beforeEach(async () => {
   ip++;
   await env.DB.batch([
@@ -175,6 +179,41 @@ describe("submissions", () => {
     const response = await put(body.id, body.token, "patch", other);
     expect(response.status).toBe(400);
     expect(((await response.json()) as { error: string }).error).toBe("CHECKSUM");
+    expect(await uploadError(body.id)).toMatch(/^\d{4}-\S+Z CHECKSUM patch: .+/);
+  });
+
+  it("keeps why the files did not get through", async () => {
+    const { body } = await start();
+    expect((await put(body.id, body.token, "icon", BANNER.slice(0, 10))).status).toBe(400);
+    expect(await uploadError(body.id)).toContain(`SIZE_MISMATCH icon: got 10, declared ${ICON.byteLength}`);
+
+    await put(body.id, body.token, "icon", ICON);
+    const done = await call(`/v1/submissions/${body.id}/finalize`, { method: "POST", headers: { Authorization: `Bearer ${body.token}` } });
+    expect(done.status).toBe(409);
+    expect(await uploadError(body.id)).toContain("MISSING_FILES finalize: patch, banner");
+    const seen = await call(`/v1/submissions/${body.id}`, { headers: { Authorization: `Bearer ${body.token}` } });
+    expect(await seen.text()).not.toContain("MISSING_FILES");
+  });
+
+  it("takes the browser's report of a broken connection, and only a well-formed one", async () => {
+    const { body } = await start();
+    const report = (data: unknown, token = body.token) =>
+      call(`/v1/submissions/${body.id}/problem`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(data) });
+    const good = { code: "UPLOAD_NETWORK", step: "patch", sent: 100 };
+    expect((await report(good, `uah_${"A".repeat(32)}`)).status).toBe(404);
+    for (const bad of [null, { ...good, code: "<b>" }, { ...good, step: "shot1" }, { ...good, sent: -1 }, { ...good, pad: "x".repeat(2000) }]) {
+      expect((await report(bad)).status).toBe(400);
+    }
+    expect(await uploadError(body.id)).toBeNull();
+    expect((await report(good)).status).toBe(204);
+    expect(await uploadError(body.id)).toContain(`UPLOAD_NETWORK patch: browser, sent 100 of ${PATCH.byteLength}`);
+  });
+
+  it("ignores a late report about a submission that got through", async () => {
+    const { body } = await start();
+    await env.DB.prepare("UPDATE submissions SET status = 'validating' WHERE id = ?").bind(body.id).run();
+    await call(`/v1/submissions/${body.id}/problem`, { method: "POST", headers: { Authorization: `Bearer ${body.token}` }, body: JSON.stringify({ code: "NETWORK", step: "finalize", sent: 0 }) });
+    expect(await uploadError(body.id)).toBeNull();
   });
 
   it("refuses a wrong token", async () => {
@@ -210,11 +249,12 @@ describe("submissions", () => {
   it("expires a submission whose files never came", async () => {
     const { body } = await start();
     await env.FILES.put(incomingKey(body.id, "icon"), ICON);
-    await env.DB.prepare("UPDATE submissions SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?").bind(body.id).run();
+    await env.DB.prepare("UPDATE submissions SET upload_error = 'UPLOAD_NETWORK patch', expires_at = '2000-01-01T00:00:00Z' WHERE id = ?").bind(body.id).run();
     const { out, notices } = fakeOutbound();
     await sweep(env, out);
     const row = await env.DB.prepare("SELECT status, email FROM submissions WHERE id = ?").bind(body.id).first();
     expect(row).toEqual({ status: "expired", email: null });
+    expect(await uploadError(body.id)).toBe("UPLOAD_NETWORK patch; never arrived: patch, banner");
     expect(notices).toEqual([]); // the person did not finish: nothing to tell
     expect(await env.FILES.head(incomingKey(body.id, "icon"))).toBeNull();
   });

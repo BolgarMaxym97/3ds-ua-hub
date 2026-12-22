@@ -114,6 +114,13 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
    curl -s https://3ds-ua-hub.<акаунт>.workers.dev/v1/upload/status   # очікуй {"open":true,...}
    ```
 
+Чому файли заявки не дійшли (`upload_error`: код, файл, скільки надіслано, чого бракує):
+
+```bash
+npx wrangler d1 execute 3ds-ua-hub --remote --command \
+  "SELECT id, slug, status, created_at, upload_error FROM submissions WHERE upload_error IS NOT NULL ORDER BY created_at DESC LIMIT 20"
+```
+
 Закрити прийом: `vars.UPLOADS_ENABLED` будь-що, крім `"true"`, і `wrangler deploy`. Форма
 закривається й сама, коли в R2 лишилося б менше 1 ГБ вільного місця з 10 ГБ.
 

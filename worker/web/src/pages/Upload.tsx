@@ -9,7 +9,7 @@ import { checkPatch, checkPicture, checkWebPicture, mb, type PatchCheck } from "
 import type { ContactReason } from "../components/ContactModal";
 import { Link } from "../router";
 import { fetchCatalog, type CatalogItem } from "../api";
-import { ApiError, createSubmission, finalizeSubmission, requestOwnerCode, uploadPart, uploadStatus, verifyOwnerCode, type NewSubmission } from "../submissions";
+import { ApiError, createSubmission, finalizeSubmission, reportProblem, requestOwnerCode, uploadPart, uploadStatus, verifyOwnerCode, type NewSubmission } from "../submissions";
 import { Turnstile } from "../components/Turnstile";
 
 const STEPS = ["Правила", "Файли", "Інформація", "Відправка"];
@@ -649,18 +649,29 @@ function Send({
   const send = async () => {
     setBusy(true);
     setProblems([]);
+    let created: { id: string; token: string } | null = null;
+    let step: UploadPart | "finalize" = "finalize";
+    let stepSent = 0;
     try {
-      const created = await createSubmission(api, { ...body, turnstile: token, agree });
+      created = await createSubmission(api, { ...body, turnstile: token, agree });
       let before = 0;
       for (const [part, file] of files) {
         const offset = before;
-        await uploadPart(api, created.id, created.token, part, file, (n) => setSent(offset + n));
+        step = part;
+        stepSent = 0;
+        await uploadPart(api, created.id, created.token, part, file, (n) => {
+          stepSent = n;
+          setSent(offset + n);
+        });
         before += file.size;
       }
       setSent(total);
+      step = "finalize";
+      stepSent = 0;
       await finalizeSubmission(api, created.id, created.token);
       setDone({ id: created.id });
     } catch (e) {
+      if (created) void reportProblem(api, created.id, created.token, step, stepSent, e);
       if (e instanceof ApiError && ["CHECK_FAILED", "BAD_LINK", "LINK_TOO_BIG", "LINK_TOO_SMALL", "KIND_MISMATCH"].includes(e.code)) {
         setProblems([{ level: "error", code: e.code, message: e.message }]);
       }

@@ -5,6 +5,7 @@
 //                                              (a CIA by link: the link is tried first, nothing to upload but the pictures)
 // PUT  /v1/submissions/<id>/<patch|icon|banner> - one file, streamed into R2 incoming/<id>/
 // POST /v1/submissions/<id>/finalize        - quick checks on what arrived -> validating
+// POST /v1/submissions/<id>/problem         - the browser says why the files did not get through (upload_error)
 // GET  /v1/submissions/<id>                 - status and report
 // GET  /v1/submissions/mine                 - every submission the hub_subs cookie lists
 //
@@ -34,6 +35,7 @@ const ID = /^[0-9a-f]{16}$/;
 const TOKEN = /^uah_[A-Za-z0-9_-]{32}$/;
 const MAX_FORM_BYTES = 16 * 1024;
 const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
+const MAX_PROBLEM_BYTES = 1024;
 const RESERVE_MINUTES = 60; // to send the files
 const VALIDATE_MINUTES = 30; // for the GitHub Action to answer
 
@@ -87,6 +89,7 @@ interface Row {
   notified_at?: string | null;
   source?: "gameshelf" | null; // migrations/0014: null - the website
   gs_id?: number | null;
+  upload_error?: string | null; // migrations/0019
 }
 
 export interface Report {
@@ -115,12 +118,13 @@ export async function handleSubmissions(request: Request, env: Env, ctx: Executi
   const fromAction = await handleAction(request, env, ctx, out);
   if (fromAction) return fromAction;
 
-  const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|shot[1-6]|web|finalize))?$/.exec(pathname);
+  const match = /^\/v1\/submissions\/([0-9a-f]{16})(?:\/(patch|icon|banner|shot[1-6]|web|finalize|problem))?$/.exec(pathname);
   if (!match) return null;
   const [, id, action] = match;
   if (!(await allowed(env.API_LIMIT, request))) return fail(429, "RATE_LIMIT", "Забагато запитів. Зачекайте хвилину.");
   if (action === undefined) return request.method === "GET" ? status(request, env, id) : notAllowed(["GET"]);
   if (action === "finalize") return request.method === "POST" ? finalize(request, env, ctx, out, id) : notAllowed(["POST"]);
+  if (action === "problem") return request.method === "POST" ? problem(request, env, id) : notAllowed(["POST"]);
   return request.method === "PUT" ? upload(request, env, id, action as UploadPart) : notAllowed(["PUT"]);
 }
 
@@ -287,11 +291,15 @@ async function upload(request: Request, env: Env, id: string, part: UploadPart):
   const auth = await authorize(request, env, id);
   if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено.");
   const { row } = auth;
-  if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Час на завантаження файлів минув. Почніть заявку заново.");
+  if (row.status !== "reserved" || expired(row)) {
+    await noteUploadError(env.DB, id, `NOT_OPEN ${part}: the time to send the files is over`);
+    return fail(409, "NOT_OPEN", "Час на завантаження файлів минув. Почніть заявку заново.");
+  }
 
   const declared = uploadParts(row).includes(part) ? declaredFile(row, part) : null;
   if (!declared) return fail(400, "NOT_DECLARED", "Цього файлу немає в заявці.");
   if (Number(request.headers.get("Content-Length")) !== declared.size || request.body === null) {
+    await noteUploadError(env.DB, id, `SIZE_MISMATCH ${part}: got ${Number(request.headers.get("Content-Length"))}, declared ${declared.size}`);
     return fail(400, "SIZE_MISMATCH", `${part}: розмір не той, що в заявці.`);
   }
   try {
@@ -300,10 +308,50 @@ async function upload(request: Request, env: Env, id: string, part: UploadPart):
       sha256: declared.sha256,
       httpMetadata: { contentType: part === "patch" ? "application/zip" : "image/png" },
     });
-  } catch {
+  } catch (e) {
+    // R2's own words: a wrong checksum, a broken connection and an R2 outage all end up here
+    await noteUploadError(env.DB, id, `CHECKSUM ${part}: ${e instanceof Error ? e.message : String(e)}`);
     return fail(400, "CHECKSUM", `${part}: файл пошкодився під час завантаження. Спробуйте ще раз.`);
   }
   return new Response(null, { status: 204 });
+}
+
+// What only the browser knows: the connection broke, or the Worker itself fell over.
+async function problem(request: Request, env: Env, id: string): Promise<Response> {
+  const auth = await authorize(request, env, id);
+  if (!auth) return fail(404, "NOT_FOUND", "Заявку не знайдено.");
+  const text = await request.text();
+  let raw: Record<string, unknown> | null = null;
+  try {
+    if (text.length <= MAX_PROBLEM_BYTES) raw = JSON.parse(text) as Record<string, unknown> | null;
+  } catch {
+    /* refused below */
+  }
+  const { code, step, sent } = raw ?? {};
+  const known = step === "finalize" || uploadParts(auth.row).includes(step as UploadPart);
+  if (typeof code !== "string" || !/^[A-Z0-9_]{1,40}$/.test(code) || !known || !Number.isSafeInteger(sent) || (sent as number) < 0) {
+    return fail(400, "BAD_PROBLEM", "Не вдалося прочитати звіт.");
+  }
+  const size = step === "finalize" ? null : declaredFile(auth.row, step as UploadPart)?.size;
+  await noteUploadError(env.DB, id, `${code} ${step as string}: browser${size ? `, sent ${sent as number} of ${size}` : ""}`);
+  return new Response(null, { status: 204 });
+}
+
+// Only while the files are awaited: a late report never touches a submission that got through.
+// A failed note must not change the answer the author gets.
+async function noteUploadError(db: D1Database, id: string, text: string): Promise<void> {
+  try {
+    await db.prepare("UPDATE submissions SET upload_error = ? WHERE id = ? AND status = 'reserved'").bind(`${isoIn(0)} ${text}`.slice(0, 500), id).run();
+  } catch {
+    /* the note is only for the moderator */
+  }
+}
+
+// The declared files R2 does not hold in full.
+async function missingParts(bucket: R2Bucket, row: Row): Promise<UploadPart[]> {
+  const parts = uploadParts(row);
+  const heads = await Promise.all(parts.map((part) => bucket.head(incomingKey(row.id, part))));
+  return parts.filter((part, i) => heads[i]?.size !== declaredFile(row, part)?.size);
 }
 
 async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: Outbound, id: string): Promise<Response> {
@@ -312,10 +360,11 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
   const { row, token } = auth;
   if (row.status !== "reserved" || expired(row)) return fail(409, "NOT_OPEN", "Заявку вже надіслано або час на неї минув.");
 
-  const parts = uploadParts(row);
-  const heads = await Promise.all(parts.map((part) => env.FILES.head(incomingKey(id, part))));
-  const missing = parts.filter((part, i) => heads[i]?.size !== declaredFile(row, part)?.size);
-  if (missing.length > 0) return json({ error: "MISSING_FILES", message: "Не всі файли завантажено.", missing }, 409);
+  const missing = await missingParts(env.FILES, row);
+  if (missing.length > 0) {
+    await noteUploadError(env.DB, id, `MISSING_FILES finalize: ${missing.join(", ")}`);
+    return json({ error: "MISSING_FILES", message: "Не всі файли завантажено.", missing }, 409);
+  }
 
   const report = await quickCheck(env.FILES, id, row);
   if (report.issues.some((issue) => issue.level === "error")) {
@@ -468,14 +517,17 @@ export async function sweep(env: Env, out: Outbound): Promise<void> {
     "SELECT * FROM submissions WHERE status IN ('reserved', 'validating') AND expires_at < ?",
   ).bind(now).all<Row>();
   if (results.length > 0) {
+    // Before the files go: which of them arrived says where the author stopped.
+    const notes = await Promise.all(results.map((r) => (r.status === "reserved" ? expiryNote(env.FILES, r).catch(() => r.upload_error ?? null) : (r.upload_error ?? null))));
     await env.DB.batch(
-      results.map((r) =>
+      results.map((r, i) =>
         env.DB.prepare(
-          `UPDATE submissions SET status = ?, reject_reason = ?, email = NULL, expires_at = NULL,
+          `UPDATE submissions SET status = ?, reject_reason = ?, upload_error = ?, email = NULL, expires_at = NULL,
                   updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND status = ?`,
         ).bind(
           r.status === "reserved" ? "expired" : "failed",
           r.status === "reserved" ? "Файли не надійшли вчасно." : "Автоматична перевірка не завершилась. Надішліть заявку ще раз або напишіть мені.",
+          notes[i],
           r.id,
           r.status,
         ),
@@ -495,6 +547,12 @@ export async function sweep(env: Env, out: Outbound): Promise<void> {
 
   await sweepOwnerCodes(env.DB);
   await recordUsage(env);
+}
+
+async function expiryNote(bucket: R2Bucket, row: Row): Promise<string> {
+  const missing = await missingParts(bucket, row);
+  const end = missing.length > 0 ? `never arrived: ${missing.join(", ")}` : "all files arrived, finalize did not";
+  return [row.upload_error, end].filter(Boolean).join("; ");
 }
 
 // Everything under incoming/<id>/: the three uploads and what the Action made from them.
