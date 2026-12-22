@@ -92,6 +92,11 @@ interface Row {
   upload_error?: string | null; // migrations/0019
 }
 
+// Game Shelf's updates bring only the files: the translation's pictures in the Hub stay.
+export function keepsPictures(row: Row): boolean {
+  return row.kind === "update" && row.source === "gameshelf";
+}
+
 export interface Report {
   issues: Issue[];
   entries: number;

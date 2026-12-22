@@ -4,6 +4,7 @@ import { zipSync, zlibSync, type Zippable } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_SHA256, signRequest } from "../src/action-auth";
 import { outKey } from "../src/action";
+import { handleImport } from "../src/gameshelf";
 import type { Outbound } from "../src/outbound";
 import { variantKeys } from "../src/publish";
 import { handleTelegram } from "../src/telegram";
@@ -134,6 +135,13 @@ interface Shot {
   caption: string | null;
 }
 
+// The form as the Game Shelf import sends it.
+async function imported(gsId: number, body: string): Promise<Response> {
+  const path = `/v1/import/gs/${gsId}/submission`;
+  const headers = await signRequest("test-hmac", "POST", path, await sha256(bytes(body)));
+  return (await handleImport(new Request(BASE + path, { method: "POST", headers, body }), env, out))!;
+}
+
 async function validating(extra: Record<string, unknown> = {}, version = "1.0.0", shots: Shot[] = [], web: Uint8Array | null = null): Promise<string> {
   const files: Record<string, Uint8Array> = { patch: PATCH, icon: ICON, banner: BANNER };
   const form = {
@@ -149,7 +157,7 @@ async function validating(extra: Record<string, unknown> = {}, version = "1.0.0"
   };
   if (web) files.web = web;
   shots.forEach((s, i) => (files[`shot${i + 1}`] = s.bytes));
-  const response = await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
+  const response = typeof extra.gs_id === "number" ? await imported(extra.gs_id, JSON.stringify(form)) : await call("/v1/submissions", { method: "POST", body: JSON.stringify(form) });
   const created = (await response.json()) as { id: string; token: string; error?: string };
   if (response.status !== 201) throw new Error(created.error);
   lastToken = created.token;
@@ -455,6 +463,74 @@ describe("updates by the owner's email", () => {
     await env.DB.prepare("UPDATE translations SET owner_email = ? WHERE slug = ?").bind("someone@example.com", slug).run();
     await tap(`pub:${id}`);
     expect((await status(id))?.status).toBe("review");
+  });
+});
+
+describe("updates from Game Shelf", () => {
+  const GS = 77;
+  const queue = (revision: number) =>
+    env.DB.prepare(
+      "INSERT OR REPLACE INTO gameshelf_items (gs_id, revision, slug, title, status, item_json) VALUES (?, ?, 'g', 'G', 'queued', '{}')",
+    ).bind(GS, revision).run();
+  const meta = (version: string, title: string) => ({ title, version, authors: "Нова команда", description: "Опис з Game Shelf, досить довгий.", changelog: "Виправлено меню", text_pct: 90 });
+
+  async function published() {
+    await queue(1);
+    const id = await reviewed({ gs_id: GS, revision: 1, meta: meta("1.2", "Shelf Game") });
+    await tap(`pub:${id}`);
+    const slug = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!.slug;
+    // edited by hand since
+    await env.DB.batch([
+      env.DB.prepare("UPDATE translations SET title = 'Назва в хабі', description = 'Опис у хабі', icon_sha256 = ?, partners_allowed = 0 WHERE slug = ?").bind("e".repeat(64), slug),
+      env.DB.prepare("UPDATE variants SET game_version = 2064 WHERE slug = ?").bind(slug),
+    ]);
+    await env.FILES.put(`${slug}/icon.png`, "my icon");
+    return slug;
+  }
+
+  it("publishes the new files under a greater version and keeps the title, description, pictures and game version", async () => {
+    const slug = await published();
+    await queue(2);
+    tg.length = 0;
+    const id = await reviewed({ gs_id: GS, revision: 2, meta: meta("1.2", "Renamed Game") }, "1.2", [{ bytes: png(400, 480), caption: null }]);
+    expect(tg.some((c) => c.method === "sendMediaGroup")).toBe(false);
+    const text = (tg.find((c) => c.method === "sendMessage")?.body as { text: string }).text;
+    expect(text).toContain("🔄 Оновлення <b>Назва в хабі</b> v1.2.1");
+    expect(text).toContain("лишаються як у каталозі");
+    await tap(`pub:${id}`);
+
+    expect((await status(id))?.status).toBe("published");
+    const t = await env.DB.prepare("SELECT title, description, version, authors, changelog, text_pct, icon_sha256, partners_allowed, owner_email FROM translations WHERE slug = ?").bind(slug).first();
+    expect(t).toEqual({
+      title: "Назва в хабі", description: "Опис у хабі", version: "1.2.1", authors: "Нова команда", changelog: "Виправлено меню",
+      text_pct: 90, icon_sha256: "e".repeat(64), partners_allowed: 0, owner_email: null,
+    });
+    expect(await (await env.FILES.get(`${slug}/icon.png`))!.text()).toBe("my icon");
+    expect((await env.DB.prepare("SELECT 1 FROM screenshots WHERE slug = ?").bind(slug).all()).results).toEqual([]);
+    expect((await env.DB.prepare("SELECT game_version, file_key FROM variants WHERE slug = ?").bind(slug).all()).results).toEqual([
+      { game_version: 2064, file_key: `${slug}/patch/1.2.1/eur.zip` },
+    ]);
+    expect(await env.FILES.head(`${slug}/patch/1.2.1/eur.zip`)).not.toBeNull();
+    expect(await env.FILES.head(`${slug}/patch/1.2/eur.zip`)).toBeNull();
+  });
+
+  it("refuses a translation that has an owner by now, when sent and when published", async () => {
+    const slug = await published();
+    await queue(2);
+    const id = await reviewed({ gs_id: GS, revision: 2, meta: meta("1.3", "Game") });
+    await env.DB.prepare("UPDATE translations SET owner_email = 'a@example.com' WHERE slug = ?").bind(slug).run();
+    await tap(`pub:${id}`);
+    expect((await status(id))?.status).toBe("review");
+    await env.DB.prepare("UPDATE submissions SET status = 'rejected' WHERE id = ?").bind(id).run();
+    await queue(3);
+    await expect(validating({ gs_id: GS, revision: 3, meta: meta("1.4", "Game") })).rejects.toThrow("UPDATE");
+  });
+
+  it("refuses a file replaced while it was imported, and leaves the new one queued", async () => {
+    await published();
+    await queue(3);
+    await expect(validating({ gs_id: GS, revision: 2, meta: meta("1.3", "Game") })).rejects.toThrow("STALE");
+    expect(await env.DB.prepare("SELECT status FROM gameshelf_items WHERE gs_id = ?").bind(GS).first()).toEqual({ status: "queued" });
   });
 });
 

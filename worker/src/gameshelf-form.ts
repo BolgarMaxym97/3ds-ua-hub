@@ -66,6 +66,19 @@ export function versionOf(version: string | null): string {
   return /^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$/.test(text) ? text : /^\d{1,4}$/.test(text) ? `${text}.0` : "1.0";
 }
 
+// The version an update gets. The app offers an update only for a greater one, and a version's files
+// are cached for good, but teams replace a file and leave the version: then ours grows by one.
+export function nextVersion(ours: string, theirs: string): string {
+  const parse = (v: string) => v.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const [a, b] = [parse(ours), parse(theirs)];
+  for (let i = 0; i < 3; i++) {
+    const diff = (b[i] ?? 0) - (a[i] ?? 0);
+    if (diff > 0) return theirs;
+    if (diff < 0) break;
+  }
+  return `${a[0]}.${a[1] ?? 0}.${(a[2] ?? 0) + 1}`;
+}
+
 export function metaOf(item: GsFullItem): SubmissionMeta {
   let description = clean(item.description ?? "", true);
   const notes = clean(item.notes ?? "", true);

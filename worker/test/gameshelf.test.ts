@@ -3,7 +3,7 @@ import { strFromU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { signRequest } from "../src/action-auth";
 import { checkGameShelf, handleImport } from "../src/gameshelf";
-import { metaOf, regionOf, repack, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
+import { metaOf, nextVersion, regionOf, repack, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
 import type { Outbound } from "../src/outbound";
 import { checkForm } from "../src/submission-form";
 
@@ -133,6 +133,100 @@ describe("the hourly check", () => {
   });
 });
 
+describe("a new file of a known translation", () => {
+  // Item 1 as an earlier import left it, its submission in the given status.
+  async function known(status: string, submission: string | null, published = false) {
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    const add = (id: string, state: string) =>
+      env.DB.prepare(
+        `INSERT INTO submissions (id, kind, slug, status, meta_json, variants_json, patch_size, patch_sha256, icon_size, icon_sha256, banner_size, banner_sha256, token_hash, ip_hash, source, gs_id)
+         VALUES (?, 'new', 'game-1', ?, '{}', '[]', 1, '${SHA}', 1, '${SHA}', 1, '${SHA}', 't', 'gameshelf', 'gameshelf', 1)`,
+      ).bind(id, state).run();
+    if (published) {
+      await add("a".repeat(16), "published");
+      await env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('game-1', 'Game 1', 'patch', '1.2', 1)").run();
+    }
+    if (submission) await add("b".repeat(16), submission);
+    await env.DB.prepare("UPDATE gameshelf_items SET status = ?, submission_id = ?, item_json = NULL, attempts = 1 WHERE gs_id = 1")
+      .bind(status, submission ? "b".repeat(16) : published ? "a".repeat(16) : null).run();
+  }
+  const newFile = (overrides: Partial<GsFullItem> = {}) => fake(catalogOf([item(1, { revision: 900, ...overrides })], '"e2"'));
+
+  it("queues an update of a published one, and nothing for the same revision", async () => {
+    await known("submitted", null, true);
+    const same = fake(catalogOf([item(1)], '"e2"'));
+    await checkGameShelf(env, same.out);
+    expect(same.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe("submitted");
+
+    const f = newFile();
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([1]);
+    expect(await statusOf(1)).toMatchObject({ status: "queued", attempts: 1 });
+    expect(((await (await signed("GET", "/v1/import/gs/1")).json()) as GsFullItem).revision).toBe(900);
+  });
+
+  it.each([
+    ["a failed import", "failed", null, false],
+    ["a first submission that failed the check", "submitted", "failed", false],
+    ["an update turned down before", "submitted", "rejected", true],
+  ])("tries again after %s", async (_name, status, submission, published) => {
+    await known(status, submission, published);
+    const f = newFile();
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([1]);
+  });
+
+  it.each([
+    ["skipped", null],
+    ["submitted", "rejected"],
+  ])("leaves alone what is %s (%s) and was never published", async (status, submission) => {
+    await known(status, submission);
+    const f = newFile();
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe(status);
+  });
+
+  it("replaces the file of one still in the queue", async () => {
+    await checkGameShelf(env, fake(catalogOf([item(1)])).out);
+    const f = newFile();
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([1]);
+  });
+
+  it("waits for the decision on the previous submission", async () => {
+    await known("submitted", "review", true);
+    const f = newFile();
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe("queued");
+    await env.DB.prepare("UPDATE submissions SET status = 'published' WHERE status = 'review'").run();
+    const later = fake(() => new Response(null, { status: 304 }));
+    await checkGameShelf(env, later.out);
+    expect(later.dispatched).toEqual([1]);
+  });
+
+  it("drops the waiting file when the first submission is rejected", async () => {
+    await known("submitted", "review");
+    await checkGameShelf(env, newFile().out);
+    await env.DB.prepare("UPDATE submissions SET status = 'rejected'").run();
+    const later = fake(() => new Response(null, { status: 304 }));
+    await checkGameShelf(env, later.out);
+    expect(later.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe("submitted");
+  });
+
+  it("tells the moderator when the new file is a CIA", async () => {
+    await known("submitted", null, true);
+    const f = newFile({ kind: "cia" });
+    await checkGameShelf(env, f.out);
+    expect(f.dispatched).toEqual([]);
+    expect((await statusOf(1))?.status).toBe("failed");
+    expect(f.messages[0]).toContain("CIA");
+  });
+});
+
 describe("the Action's side", () => {
   beforeEach(async () => {
     await checkGameShelf(env, fake(catalogOf([item(7)])).out);
@@ -153,6 +247,7 @@ describe("the Action's side", () => {
 
   it("makes a submission like the website's, without Turnstile or email", async () => {
     const form = {
+      revision: 507,
       meta: metaOf(item(7)),
       variants: variantsOf(item(7)),
       files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } },
@@ -174,7 +269,7 @@ describe("the Action's side", () => {
   it("fails and tells the moderator when the form is wrong or the game is taken", async () => {
     await env.DB.prepare("INSERT INTO translations (slug, title, kind, version, published) VALUES ('game-7', 'Game 7', 'patch', '1.0', 1)").run();
     const f = fake(catalogOf([]));
-    const form = { meta: metaOf(item(7)), variants: variantsOf(item(7)), files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } } };
+    const form = { revision: 507, meta: metaOf(item(7)), variants: variantsOf(item(7)), files: { patch: { size: 100, sha256: SHA }, icon: { size: 64, sha256: SHA }, banner: { size: 64, sha256: SHA } } };
     const response = await signed("POST", "/v1/import/gs/7/submission", JSON.stringify(form), f.out);
     expect(response.status).toBe(409);
     expect((await statusOf(7))?.status).toBe("failed");
@@ -183,7 +278,7 @@ describe("the Action's side", () => {
 
   it("records an import that failed before the form", async () => {
     const f = fake(catalogOf([]));
-    expect((await signed("POST", "/v1/import/gs/7/result", JSON.stringify({ error: "Немає обкладинки." }), f.out)).status).toBe(200);
+    expect((await signed("POST", "/v1/import/gs/7/result", JSON.stringify({ error: "Немає обкладинки.", revision: 507 }), f.out)).status).toBe(200);
     expect(await statusOf(7)).toMatchObject({ status: "failed", note: "Немає обкладинки." });
     expect(f.messages[0]).toContain("Немає обкладинки.");
   });
@@ -205,6 +300,15 @@ describe("turning an item into the form", () => {
     expect(versionOf("2")).toBe("2.0");
     expect(versionOf("beta 2")).toBe("1.0");
     expect(versionOf(null)).toBe("1.0");
+  });
+
+  it("makes an update's version greater than ours", () => {
+    expect(nextVersion("1.2", "1.3")).toBe("1.3");
+    expect(nextVersion("1.2", "1.2.1")).toBe("1.2.1");
+    expect(nextVersion("1.9", "1.10")).toBe("1.10");
+    expect(nextVersion("1.2", "1.2")).toBe("1.2.1");
+    expect(nextVersion("1.2.1", "1.2")).toBe("1.2.2");
+    expect(nextVersion("2.0", "1.9.9")).toBe("2.0.1");
   });
 
   it("passes the website's form rules", () => {

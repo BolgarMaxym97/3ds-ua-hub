@@ -1,7 +1,7 @@
 # Import of one Game Shelf translation. The Worker's hourly Cron starts it (repository_dispatch
-# from worker/src/gameshelf.ts) for a translation we do not have yet; the job makes the upload
-# form's files from it and sends them like the website does, so validate-submission.yml checks
-# them next. See worker/scripts/import-gameshelf.ts. Nothing from the archives is ever run.
+# from worker/src/gameshelf.ts) for a translation we do not have yet, or for a new
+# file of one published from there; the job makes the upload form's files from it and sends them
+# like the website does, so validate-submission.yml checks them next. See worker/scripts/import-gameshelf.ts. Nothing from the archives is ever run.
 name: Import from Game Shelf
 
 on:

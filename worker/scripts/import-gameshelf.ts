@@ -127,6 +127,7 @@ async function main(): Promise<void> {
     const variants = variantsOf(item);
     parts = await build(item);
     form = {
+      revision: item.revision,
       meta: metaOf(item),
       variants,
       files: { patch: await declared(parts.patch), icon: await declared(parts.icon), banner: await declared(parts.banner) },
@@ -136,7 +137,11 @@ async function main(): Promise<void> {
   } catch (e) {
     const message = e instanceof ImportError ? e.message : `Імпорт зламався: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300);
     console.error(message);
-    await signed("POST", `${base}/result`, JSON.stringify({ error: message }));
+    const failed = await signed("POST", `${base}/result`, JSON.stringify({ error: message, revision: item.revision }));
+    if (failed.status === 409) {
+      console.log(`${gsId}: ${await failed.text()}`); // replaced meanwhile: the new file is in the queue
+      return;
+    }
     process.exit(1);
   }
 
@@ -144,6 +149,10 @@ async function main(): Promise<void> {
   const answer = (await created.json()) as { id?: string; token?: string; error?: string; message?: string };
   if (created.status === 503) {
     console.log(`${gsId}: uploads closed (${answer.message}); the Cron tries again in an hour`);
+    return;
+  }
+  if (created.status === 409 && answer.error === "STALE") {
+    console.log(`${gsId}: ${answer.message}; the Cron starts the new one`);
     return;
   }
   if (!created.ok || !answer.id || !answer.token) {

@@ -7,7 +7,7 @@
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import type { SubmissionMeta, SubmissionVariant } from "./submission-form";
-import { declaredShots, removeIncoming, type Report, type SubmissionRow } from "./submissions";
+import { declaredShots, keepsPictures, removeIncoming, type Report, type SubmissionRow } from "./submissions";
 
 export const REJECT_REASONS = {
   piracy: "В архіві файли гри, а не лише змінені ресурси, або це чужий переклад без дозволу автора.",
@@ -71,9 +71,9 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
   const built = new Map(report.outputs.variants.map((v) => [v.tid, v]));
   // Screenshots, when the submission brought any, replace all the old ones; an update without them
   // keeps what the translation had.
-  const shots = report.outputs.shots ?? [];
+  const shots = keepsPictures(row) ? [] : (report.outputs.shots ?? []);
   // The website's picture, like the screenshots: a new one replaces the old, none keeps it.
-  const web = report.outputs.web ?? null;
+  const web = keepsPictures(row) ? null : (report.outputs.web ?? null);
   const captions = declaredShots(row).map((s) => s.caption);
   const oldShots =
     shots.length > 0 && row.kind === "update"
@@ -82,8 +82,12 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
 
   const copies = [
     ...(cia ? [] : variants.map((v, i) => ({ from: outKey(row.id, `${v.tid}.zip`), to: keys[i], file: built.get(v.tid)!, type: "application/zip" }))),
-    { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
-    { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
+    ...(keepsPictures(row)
+      ? []
+      : [
+          { from: outKey(row.id, "icon.png"), to: `${row.slug}/icon.png`, file: report.outputs.icon, type: "image/png" },
+          { from: outKey(row.id, "banner.png"), to: `${row.slug}/banner.png`, file: report.outputs.banner, type: "image/png" },
+        ]),
     ...shots.map((s, i) => ({ from: outKey(row.id, `shot${i + 1}.png`), to: shotKey(row.slug, i + 1), file: s, type: "image/png" })),
     ...(web ? [{ from: outKey(row.id, `web.${web.type}`), to: webImageKey(row.slug, web.type), file: web, type: web.type === "jpg" ? "image/jpeg" : "image/png" }] : []),
   ];
@@ -96,12 +100,13 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     row.kind === "update"
       ? env.DB.prepare(
           `UPDATE translations SET title = ?, version = ?, released_at = ?, description = ?, changelog = ?, authors = ?,
-                  authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = ?, icon_sha256 = ?, published = 1,
+                  authors_url = ?, text_pct = ?, textures_pct = ?, banner_sha256 = COALESCE(?, banner_sha256), icon_sha256 = COALESCE(?, icon_sha256), published = 1,
                   partners_allowed = ?, owner_email = ?, owner_token_hash = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
            WHERE slug = ?`,
         ).bind(
           meta.title, meta.version, new Date().toISOString().slice(0, 10), meta.description, meta.changelog, meta.authors,
-          meta.authors_url, meta.text_pct, meta.textures_pct, report.outputs.banner.sha256, report.outputs.icon.sha256, partnersAllowed, ownerEmail,
+          meta.authors_url, meta.text_pct, meta.textures_pct,
+          keepsPictures(row) ? null : report.outputs.banner.sha256, keepsPictures(row) ? null : report.outputs.icon.sha256, partnersAllowed, ownerEmail,
           row.slug,
         )
       : null;
@@ -183,13 +188,16 @@ export async function rejectSubmission(env: Env, out: Outbound, row: SubmissionR
 }
 
 // An update by email: the same email as the owner's. One by the owner's token (published before the
-// email was kept): the same token; publishing it moves the translation over to the email.
+// email was kept): the same token; publishing it moves the translation over to the email. One from
+// Game Shelf: a translation that still has no owner (src/gameshelf.ts checked it came from there).
 function sameOwner(
   existing: { owner_email: string | null; owner_token_hash: string | null } | null,
   row: SubmissionRow,
   ownerEmail: string | null,
 ): boolean {
-  if (!existing || ownerEmail === null) return false;
+  if (!existing) return false;
+  if (row.source === "gameshelf") return existing.owner_email === null && existing.owner_token_hash === null;
+  if (ownerEmail === null) return false;
   return existing.owner_email !== null ? existing.owner_email === ownerEmail : existing.owner_token_hash === row.token_hash;
 }
 

@@ -11,7 +11,7 @@ import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
 import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
-import { declaredShots, fail, json, type Report, type SubmissionRow } from "./submissions";
+import { declaredShots, keepsPictures, fail, json, type Report, type SubmissionRow } from "./submissions";
 
 const LINK_DAYS = 7;
 const MOD_FILE = /^\/v1\/mod\/([0-9a-f]{16})\/([0-9A-F]{16}\.zip|filelist\.txt)$/;
@@ -62,6 +62,32 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
   const report = JSON.parse(row.report_json ?? "{}") as Report;
 
+  if (!keepsPictures(row)) await sendAlbum(env, out, row, meta, report, chat);
+
+  const sent = await out.telegram("sendMessage", {
+    chat_id: chat,
+    text: await summary(env, row, meta, variants, report, origin),
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: decisionButtons(row.id) },
+  });
+  if (!sent) return false;
+
+  if (report.tree) {
+    await out.telegram("sendMessage", { chat_id: chat, text: `<pre>${escape(report.tree)}</pre>`, parse_mode: "HTML" });
+  }
+  const list = await env.FILES.get(outKey(row.id, "filelist.txt"));
+  if (list) {
+    const doc = new FormData();
+    doc.append("chat_id", chat);
+    doc.append("document", new Blob([await list.arrayBuffer()], { type: "text/plain" }), `filelist-${row.id}.txt`);
+    await out.telegram("sendDocument", doc);
+  }
+  await env.DB.prepare("UPDATE submissions SET notified_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(row.id).run();
+  return true;
+}
+
+async function sendAlbum(env: Env, out: Outbound, row: SubmissionRow, meta: SubmissionMeta, report: Report, chat: string): Promise<void> {
   // One album: banner, icon, then the screenshots with their captions (Telegram takes up to 10).
   const shots = report.outputs?.shots ?? [];
   const captions = declaredShots(row).map((c) => c.caption);
@@ -87,28 +113,6 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
     if (object) pictures.append(name, new Blob([await object.arrayBuffer()], { type }), fileOf(name));
   }
   await out.telegram("sendMediaGroup", pictures);
-
-  const sent = await out.telegram("sendMessage", {
-    chat_id: chat,
-    text: await summary(env, row, meta, variants, report, origin),
-    parse_mode: "HTML",
-    link_preview_options: { is_disabled: true },
-    reply_markup: { inline_keyboard: decisionButtons(row.id) },
-  });
-  if (!sent) return false;
-
-  if (report.tree) {
-    await out.telegram("sendMessage", { chat_id: chat, text: `<pre>${escape(report.tree)}</pre>`, parse_mode: "HTML" });
-  }
-  const list = await env.FILES.get(outKey(row.id, "filelist.txt"));
-  if (list) {
-    const doc = new FormData();
-    doc.append("chat_id", chat);
-    doc.append("document", new Blob([await list.arrayBuffer()], { type: "text/plain" }), `filelist-${row.id}.txt`);
-    await out.telegram("sendDocument", doc);
-  }
-  await env.DB.prepare("UPDATE submissions SET notified_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(row.id).run();
-  return true;
 }
 
 // Telegram takes 4096 characters: without the description when the rest is long.
@@ -126,6 +130,7 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     `Каталог: <code>${row.slug}</code>`,
     ...(row.email ? [`Пошта: ${escape(row.email)}`] : []),
     ...(row.source === "gameshelf" ? [`Джерело: Game Shelf #${row.gs_id}`] : []),
+    ...(keepsPictures(row) ? ["Назва, опис, картинки й версії гри лишаються як у каталозі."] : []),
     `Текст ${pct(meta.text_pct)} · текстури ${pct(meta.textures_pct)}`,
     ...(meta.partners === false ? ["🚫 Партнерам: ні"] : []),
     s && !cia ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
