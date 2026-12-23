@@ -12,7 +12,7 @@
 
 import sharp, { type Sharp } from "sharp";
 import { EMPTY_SHA256, signRequest } from "../src/action-auth";
-import { ImportError, metaOf, repack, sameFiles, shotsOf, variantsOf, type GsFullItem } from "../src/gameshelf-form";
+import { ImportError, keepCheckFile, metaOf, repack, sameFiles, shotsOf, variantsOf, type GsFullItem } from "../src/gameshelf-form";
 import { IMAGES, WEB_IMAGE } from "../src/validate/content";
 import { MAX_PATCH_BYTES } from "../src/submission-form";
 import { deepCheck, sha256 } from "../src/validate/deep";
@@ -108,23 +108,36 @@ async function build(item: GsFullItem): Promise<Parts> {
   return { patch, icon, banner, shots, web };
 }
 
-// An update that brings what consoles already get: the same games with the same files. The new zips
-// are made as the check makes them; one it would refuse goes on, for the check to say why.
-async function unchanged(current: { tid: string; key: string; sha256: string }[], parts: Parts): Promise<boolean> {
-  if (current.length === 0) return false;
-  const next = await deepCheck(parts.patch, parts.icon, parts.banner);
-  if (!next.ok || next.variants.length !== current.length) return false;
+interface CurrentFile {
+  tid: string;
+  key: string;
+  sha256: string;
+}
+
+// The zips the catalog has now, by title id; none for a new translation. Any failure stops the
+// run before a submission is made, and the Cron tries again.
+async function currentZips(current: CurrentFile[]): Promise<Map<string, Uint8Array>> {
+  const zips = new Map<string, Uint8Array>();
   for (const ours of current) {
-    const theirs = next.variants.find((v) => v.tid === ours.tid);
-    if (!theirs) return false;
-    if (theirs.sha256 === ours.sha256) continue;
     const response = await fetch(`${hub}/v1/f/${ours.key}`);
-    if (!response.ok) throw new Error(`${ours.key}: HTTP ${response.status}`); // the Cron tries again
+    if (!response.ok) throw new Error(`${ours.key}: HTTP ${response.status}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
     if ((await sha256(bytes)) !== ours.sha256) throw new Error(`${ours.key}: not the file the catalog names`);
-    if (!sameFiles(bytes, theirs.bytes)) return false;
+    zips.set(ours.tid, bytes);
   }
-  return true;
+  return zips;
+}
+
+// An update that brings what consoles already get: the same games with the same files. The new zips
+// are made as the check makes them; one it would refuse goes on, for the check to say why.
+async function unchanged(current: Map<string, Uint8Array>, parts: Parts): Promise<boolean> {
+  if (current.size === 0) return false;
+  const next = await deepCheck(parts.patch, parts.icon, parts.banner);
+  if (!next.ok || next.variants.length !== current.size) return false;
+  return next.variants.every((theirs) => {
+    const ours = current.get(theirs.tid);
+    return ours !== undefined && sameFiles(ours, theirs.bytes);
+  });
 }
 
 async function declared(bytes: Uint8Array) {
@@ -137,14 +150,17 @@ async function main(): Promise<void> {
     console.log(`${gsId}: ${response.status} ${await response.text()}`); // done already, or gone
     return;
   }
-  const item = (await response.json()) as GsFullItem & { current: { tid: string; key: string; sha256: string }[] };
+  const item = (await response.json()) as GsFullItem & { current: CurrentFile[] };
   console.log(`${gsId}: ${item.title} r${item.revision}`);
 
+  const current = await currentZips(item.current);
   let parts: Parts;
   let form: Record<string, unknown>;
   try {
     const variants = variantsOf(item);
     parts = await build(item);
+    const kept = keepCheckFile(parts.patch, current);
+    if (kept.byteLength <= MAX_PATCH_BYTES) parts.patch = kept; // check.txt is optional
     form = {
       revision: item.revision,
       meta: metaOf(item),
@@ -164,7 +180,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  if (await unchanged(item.current, parts)) {
+  if (await unchanged(current, parts)) {
     const done = await signed("POST", `${base}/result`, JSON.stringify({ unchanged: true, revision: item.revision }));
     console.log(`${gsId}: the same files as in the catalog, no update: ${done.status} ${await done.text()}`);
     return;

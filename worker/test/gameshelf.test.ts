@@ -3,7 +3,7 @@ import { strFromU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { beforeEach, describe, expect, it } from "vitest";
 import { signRequest } from "../src/action-auth";
 import { checkGameShelf, handleImport } from "../src/gameshelf";
-import { metaOf, nextVersion, olderVersion, regionOf, repack, sameFiles, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
+import { keepCheckFile, metaOf, nextVersion, olderVersion, regionOf, repack, sameFiles, shotsOf, variantsOf, versionOf, type GsFullItem } from "../src/gameshelf-form";
 import type { Outbound } from "../src/outbound";
 import { checkForm } from "../src/submission-form";
 
@@ -419,6 +419,31 @@ describe("turning an item into the form", () => {
     expect(sameFiles(ours, zip({ "code.ips": "PATCH", "romfs/a": "aaab" }))).toBe(false);
     expect(sameFiles(ours, zip({ "code.ips": "PATCH" }))).toBe(false);
     expect(sameFiles(ours, zip({ "code.ips": "PATCH", "romfs/a": "aaaa", "romfs/b": "" }))).toBe(false);
+  });
+
+  it("does not take check.txt for a change of the translation", () => {
+    const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, bytes(v)])) as Zippable);
+    const ours = zip({ "code.ips": "PATCH", "check.txt": "sha  romfs/a" });
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH" }))).toBe(true);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH", "check.txt": "other" }))).toBe(true);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCX" }))).toBe(false);
+    expect(sameFiles(ours, zip({ "code.ips": "PATCH", "romfs/check.txt": "a game's file" }))).toBe(false);
+  });
+
+  it("keeps the catalog's check.txt in an update that has none", () => {
+    const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, bytes(v)])) as Zippable);
+    const [a, b, c] = ["0004000000183600", "0004000000183700", "0004000000183800"];
+    const patch = zip({ [`luma/titles/${a}/romfs/a`]: "new", [`luma/titles/${b}/romfs/b`]: "new", [`luma/titles/${b}/check.txt`]: "theirs" });
+    const kept = keepCheckFile(patch, new Map([a, b, c].map((tid) => [tid!, zip({ "romfs/a": "old", "check.txt": "ours" })])));
+    const files = Object.fromEntries(Object.entries(unzipSync(kept)).map(([k, v]) => [k, new TextDecoder().decode(v)]));
+    expect(files).toEqual({
+      [`luma/titles/${a}/romfs/a`]: "new",
+      [`luma/titles/${a}/check.txt`]: "ours",
+      [`luma/titles/${b}/romfs/b`]: "new",
+      [`luma/titles/${b}/check.txt`]: "theirs", // the update's own one wins
+    });
+    expect(keepCheckFile(patch, new Map())).toBe(patch);
+    expect(keepCheckFile(patch, new Map([[a!, zip({ "romfs/a": "old" })]]))).toBe(patch);
   });
 
   it("passes the website's form rules", () => {

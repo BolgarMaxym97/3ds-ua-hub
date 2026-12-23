@@ -152,7 +152,7 @@ export function repack(item: GsFullItem, archives: Map<string, Uint8Array>): Uin
       if (!rest || rest.startsWith("/") || rest.includes("\\") || /^[A-Za-z]:/.test(rest) || rest.split("/").some((p) => p === ".." || p === "." || p === "")) continue;
       if (rest.split("/").some((p) => p === "__MACOSX")) continue;
       // Without a TID folder (root ""), only what belongs in one: no README beside romfs/.
-      if (root === "" && !/^(?:romfs\/|code\.ips$|locale\.txt$|exheader\.bin$|[A-Za-z0-9_-]{1,32}\/)/i.test(rest)) continue;
+      if (root === "" && !/^(?:romfs\/|code\.ips$|locale\.txt$|check\.txt$|exheader\.bin$|[A-Za-z0-9_-]{1,32}\/)/i.test(rest)) continue;
       out[`luma/titles/${tid}/${rest}`] = bytes;
       count++;
     }
@@ -161,9 +161,30 @@ export function repack(item: GsFullItem, archives: Map<string, Uint8Array>): Uin
   return zipSync(out, { level: 6 });
 }
 
-// Do two zips hold the same files? Folders, order and compression do not count.
+// The hashes of the original game's files, for a game picked by hand (docs/FILLING.md). It is not
+// installed, and Game Shelf's archives often come without it.
+const CHECK_FILE = "check.txt";
+
+// An update without check.txt keeps the one the catalog has. `current`: each game's zip in the
+// catalog by title id. The same patch comes back when there is nothing to add.
+export function keepCheckFile(patch: Uint8Array, current: Map<string, Uint8Array>): Uint8Array {
+  const files = unzipSync(patch);
+  const names = Object.keys(files);
+  let added = false;
+  for (const [tid, zip] of current) {
+    const folder = `luma/titles/${tid.toUpperCase()}/`;
+    if (!names.some((name) => name.startsWith(folder)) || files[folder + CHECK_FILE]) continue;
+    const ours = unzipSync(zip, { filter: (f) => f.name === CHECK_FILE })[CHECK_FILE];
+    if (!ours) continue;
+    files[folder + CHECK_FILE] = ours;
+    added = true;
+  }
+  return added ? zipSync(files, { level: 6 }) : patch;
+}
+
+// Do two games' zips install the same files? Folders, order, compression and check.txt do not count.
 export function sameFiles(a: Uint8Array, b: Uint8Array): boolean {
-  const files = (zip: Uint8Array) => Object.entries(unzipSync(zip)).filter(([name]) => !name.endsWith("/"));
+  const files = (zip: Uint8Array) => Object.entries(unzipSync(zip)).filter(([name]) => !name.endsWith("/") && name !== CHECK_FILE);
   const [ours, theirs] = [new Map(files(a)), files(b)];
   return ours.size === theirs.length && theirs.every(([name, bytes]) => {
     const other = ours.get(name);
