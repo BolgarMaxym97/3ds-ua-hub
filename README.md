@@ -32,7 +32,7 @@
     <td align="center"><img src="docs/screens/game-missing.png" alt="Гру не знайдено на сторінці перекладу"><br><sub>Гри немає на консолі: сторінка перекладу пропонує її знайти</sub></td>
     <td align="center"><img src="docs/screens/notfound.png" alt="Гру не знайдено"><br><sub>Шукати знову, завантажити гру, встановити без гри або вибрати вручну</sub></td>
     <td align="center"><img src="docs/screens/game-download.png" alt="Завантаження гри"><br><sub>Гра з каталогу: спершу гра, потім переклад, з докачкою й скасуванням</sub></td>
-    <td></td>
+    <td align="center"><img src="docs/screens/search.png" alt="Пошук у каталозі"><br><sub>Пошук за назвою або автором: Y відкриває, B скидає</sub></td>
   </tr>
 </table>
 
