@@ -4,6 +4,66 @@
 #include <string.h>
 #include <strings.h>
 
+/* The next letter of a UTF-8 string, folded for comparing; 0 at its end. */
+static unsigned next_folded(const char **p)
+{
+    static const char latin1[] = "aaaaaa\0ceeeeiiii\0nooooo\0\0uuuuy\0\0"; /* U+00C0-DF, U+00E0-FF: 0 as it is */
+    const unsigned char *s = (const unsigned char *)*p;
+    unsigned c = *s;
+    int more = c < 0xC0 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+    if (!c)
+        return 0;
+    if (more)
+        c &= 0x3Fu >> more;
+    for (s++; more && (*s & 0xC0) == 0x80; s++, more--)
+        c = c << 6 | (*s & 0x3Fu);
+    *p = (const char *)s;
+    if (!c) /* broken UTF-8, not the end */
+        return 0xFFFD;
+    if (c >= 'A' && c <= 'Z')
+        return c + 0x20;
+    if (c >= 0xC0 && c <= 0xFF && latin1[(c - 0xC0) & 0x1F])
+        return (unsigned char)latin1[(c - 0xC0) & 0x1F];
+    if (c >= 0x410 && c <= 0x42F)
+        return c + 0x20;
+    if (c >= 0x400 && c <= 0x40F) /* Є І Ї */
+        return c + 0x50;
+    if (c == 0x490) /* Ґ */
+        return 0x491;
+    if (c == 0x2BC || c == 0x2019)
+        return '\'';
+    return c;
+}
+
+/* `word` up to a space or its end, anywhere in `text`? */
+static bool has_word(const char *text, const char *word)
+{
+    for (;;) {
+        const char *t = text, *w = word;
+        unsigned want;
+        while ((want = next_folded(&w)) && want != ' ' && want == next_folded(&t))
+            ;
+        if (!want || want == ' ')
+            return true;
+        if (!next_folded(&text))
+            return false;
+    }
+}
+
+bool text_matches(const char *query, const char *a, const char *b)
+{
+    for (;;) {
+        while (*query == ' ')
+            query++;
+        if (!*query)
+            return true;
+        if (!has_word(a, query) && !has_word(b, query))
+            return false;
+        while (*query && *query != ' ')
+            query++;
+    }
+}
+
 static bool shown(const CatItem *it, ItemState state, const ViewOpts *opts, Tab tab)
 {
     if (tab == TAB_INSTALLED && state == ITEM_NEW)
@@ -14,7 +74,7 @@ static bool shown(const CatItem *it, ItemState state, const ViewOpts *opts, Tab 
         return false;
     if (opts->kinds == KINDS_CIA && it->kind != KIND_CIA)
         return false;
-    return true;
+    return text_matches(opts->query, it->title, it->authors);
 }
 
 /* qsort has no context argument in C99: the catalog being sorted, for the comparators. */

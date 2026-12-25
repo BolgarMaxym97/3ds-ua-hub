@@ -16,6 +16,10 @@ void draw_hints(const char *const *pairs);
 /* Their width, `gap` apart. */
 float hints_width(const char *const *pairs, float gap);
 
+/* The system keyboard with `text` in it; true: confirmed, `text` is the new one, without spaces
+ * around. Its length is counted for Cyrillic: two bytes a letter. */
+bool ask_text(char *text, size_t size, const char *hint);
+
 /* The entry's icon, or until it is downloaded a square in its colour with two letters. */
 void draw_item_icon(const CatItem *it, float x, float y, float size);
 /* The colour an entry stands for where it has no banner or icon. */

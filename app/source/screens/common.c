@@ -35,6 +35,27 @@ void draw_hints(const char *const *pairs)
         x += ui_key_hint(x, FOOT_Y, pairs[i], pairs[i + 1]) + gap_after(pairs[i + 1], gap);
 }
 
+bool ask_text(char *text, size_t size, const char *hint)
+{
+    SwkbdState kb;
+    char typed[128];
+    if (size > sizeof typed)
+        size = sizeof typed;
+    swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, (int)(size - 1) / 2);
+    swkbdSetHintText(&kb, hint);
+    swkbdSetInitialText(&kb, text);
+    if (swkbdInputText(&kb, typed, size) != SWKBD_BUTTON_CONFIRM)
+        return false;
+    const char *from = typed;
+    while (*from == ' ')
+        from++;
+    size_t n = strlen(from);
+    while (n && from[n - 1] == ' ')
+        n--;
+    snprintf(text, size, "%.*s", (int)n, from);
+    return true;
+}
+
 /* The placeholder colours of the design (B1). */
 static const u32 COLOURS[] = {
     RGBA(0xC8, 0x10, 0x2E, 0xFF), RGBA(0x1E, 0x7A, 0x46, 0xFF), RGBA(0xD9, 0x57, 0x9B, 0xFF),

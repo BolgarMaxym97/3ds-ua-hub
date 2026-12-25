@@ -1,7 +1,6 @@
 /* D5-D8: the game picked by hand. A on a game checks the translation's files against it
  * (check.txt in the archive, JOB_CHECK); A again installs - "на свій ризик" when they differ.
  * Y searches by name or Title ID. */
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,20 +27,6 @@ static const ConsoleTitle *title_at(const App *app, int pick)
     return &app->hub.titles.items[app->picks[pick]];
 }
 
-/* Case-blind for Latin letters, which is what game names on the HOME Menu mostly are. */
-static bool contains(const char *hay, const char *needle)
-{
-    size_t n = strlen(needle);
-    for (; *hay; hay++) {
-        size_t i = 0;
-        while (i < n && hay[i] && tolower((unsigned char)hay[i]) == tolower((unsigned char)needle[i]))
-            i++;
-        if (i == n)
-            return true;
-    }
-    return !n;
-}
-
 /* Not a game a patch can go to: this app, or a CIA translation the Hub installed. */
 static bool skip(const App *app, u64 tid)
 {
@@ -65,7 +50,7 @@ static void build(App *app)
     for (int i = 0; app->picks && t->full && i < t->n; i++) { /* the names first: the list is searched by them */
         char tid[20];
         format_tid(tid, sizeof tid, t->items[i].title_id);
-        if (skip(app, t->items[i].title_id) || !(contains(t->items[i].name, app->query) || contains(tid, app->query)))
+        if (skip(app, t->items[i].title_id) || !text_matches(app->query, t->items[i].name, tid))
             continue;
         if (i == keep) /* back from an error or a search: stay on the same game */
             app->pick_sel = app->n_picks;
@@ -139,14 +124,8 @@ static bool dpad(App *app, NavDir dir)
 
 static void search(App *app)
 {
-    SwkbdState kb;
-    char text[sizeof app->query];
-    swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, sizeof text - 1);
-    swkbdSetHintText(&kb, "Назва гри або Title ID");
-    swkbdSetInitialText(&kb, app->query);
-    if (swkbdInputText(&kb, text, sizeof text) != SWKBD_BUTTON_CONFIRM)
+    if (!ask_text(app->query, sizeof app->query, "Назва гри або Title ID"))
         return;
-    snprintf(app->query, sizeof app->query, "%s", text);
     build(app);
     app->focus = rows_base(app) + app->pick_sel - app->pick_scroll;
 }

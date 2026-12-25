@@ -1,6 +1,6 @@
 /*
- * Which catalog entries a list shows, and in what order: the tabs (B1, B2), the filters and
- * sorting (B5). Plain C, no libctru: tests/view_test.c runs it on the computer.
+ * Which catalog entries a list shows, and in what order: the tabs (B1, B2), the search, the
+ * filters and sorting (B5). Plain C, no libctru: tests/view_test.c runs it on the computer.
  */
 #ifndef VIEW_H
 #define VIEW_H
@@ -20,7 +20,12 @@ typedef struct {
     Tab tab;
     KindFilter kinds;
     SortOrder sort;
+    char query[64]; /* the search, in the title and the authors; empty: none */
 } ViewOpts;
+
+/* Is every word of `query` in `a` or in `b`? Case-blind for Latin and Cyrillic, blind to accents
+ * ("pokemon" finds "Pokémon") and to which apostrophe it is. No words: true. */
+bool text_matches(const char *query, const char *a, const char *b);
 
 /* Fills `out` with indices into `cat->items`; returns how many. `states` has one per item. */
 int view_build(const Catalog *cat, const ItemState *states, const ViewOpts *opts, int *out);

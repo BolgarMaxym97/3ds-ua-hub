@@ -43,6 +43,11 @@ AccessControlInfo:
 
   IoAccessControl:
 
+  # VRAM, read-only: libctru copies the screens from there before it opens the system keyboard.
+  # Without it the app crashes on the search.
+  MemoryMapping:
+    - 1f000000-1f5fffff:r
+
   MemoryType                    : Application
   SystemMode                    : 64MB
   IdealProcessor                : 0

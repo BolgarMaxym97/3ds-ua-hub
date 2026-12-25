@@ -73,7 +73,7 @@ void app_init(App *app)
     memset(app, 0, sizeof *app);
     app->back = SCREEN_CATALOG;
     app->checked = -1;
-    app->opts = (ViewOpts){TAB_ALL, KINDS_ALL, SORT_NAME};
+    app->opts = (ViewOpts){TAB_ALL, KINDS_ALL, SORT_NAME, ""};
     stats_init(&app->stats);
     /* before anything reads the card: finish or undo what a power cut stopped */
     app->recovered = patch_recover(ROOT, app->recovered_slug, sizeof app->recovered_slug);
@@ -289,10 +289,9 @@ static void check_game_rows(App *app, Checks *c, const CatItem *it)
         snprintf(row(c, MARK_OK, "Версія гри")->value, sizeof r->value, "%s · підходить", have);
     } else {
         version_text(need, sizeof need, v->game_version);
-        snprintf(row(c, MARK_BAD, "Версія гри")->value, sizeof r->value, "%s, потрібна %s", have, need);
-        char detail[80];
-        snprintf(detail, sizeof detail, "гри з оновленням %s", need);
-        block(c, ERR_GAME_VERSION, detail);
+        snprintf(row(c, MARK_WARN, "Версія гри")->value, sizeof r->value, "%s, потрібна %s", have, need);
+        c->version_off = true; /* a warning, not a stop: it can be installed "на свій ризик" */
+        snprintf(c->version_need, sizeof c->version_need, v->game_version ? "гри з оновленням %s" : "гри %s", need);
     }
 
     if (job_is_emulator()) {

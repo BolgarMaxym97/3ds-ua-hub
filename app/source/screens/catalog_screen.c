@@ -1,4 +1,5 @@
-/* B1-B4: the catalog. Top: the highlighted entry; bottom: tabs, the list, key hints. */
+/* B1-B4: the catalog. Top: the highlighted entry; bottom: tabs, the list, key hints. Y searches it
+ * by title and authors, B ends the search. */
 #include <stdio.h>
 #include <string.h>
 
@@ -31,15 +32,25 @@ static bool filtered(const App *app)
     return app->opts.kinds != KINDS_ALL;
 }
 
-/* The bars under the tabs: the offline one first, then the filter's. */
+static bool searching(const App *app)
+{
+    return app->opts.query[0] != 0;
+}
+
+/* The bars under the tabs: the offline one first, then the search's, then the filter's. */
+static float search_bar_y(const App *app)
+{
+    return BAR_Y + offline(app) * (BAR_H + 4);
+}
+
 static float filter_bar_y(const App *app)
 {
-    return offline(app) ? BAR_Y + BAR_H + 4 : BAR_Y;
+    return search_bar_y(app) + searching(app) * (BAR_H + 4);
 }
 
 static float list_top(const App *app)
 {
-    return BAR_Y + 2 + (offline(app) + filtered(app)) * (BAR_H + 4);
+    return BAR_Y + 2 + (offline(app) + searching(app) + filtered(app)) * (BAR_H + 4);
 }
 
 static int visible_rows(const App *app)
@@ -67,15 +78,26 @@ static Rect filter_button(const App *app)
     return (Rect){BOTTOM_W - PAD - 64, filter_bar_y(app), 64, BAR_H};
 }
 
+/* "Скинути" on the search's bar; the rest of the bar opens the keyboard again. */
+static Rect search_clear(const App *app)
+{
+    return (Rect){BOTTOM_W - PAD - 64, search_bar_y(app), 64, BAR_H};
+}
+
+static Rect search_text(const App *app)
+{
+    return (Rect){PAD, search_bar_y(app), BOTTOM_W - 2 * PAD - 64, BAR_H};
+}
+
 static Rect row_rect(const App *app, int visible_index)
 {
     return (Rect){PAD, list_top(app) + visible_index * ROW_STEP, BOTTOM_W - 2 * PAD, ROW_H};
 }
 
-/* Targets: the three tabs, the bars' buttons (offline, filter), then the rows on screen. */
+/* Targets: the three tabs, the bars' buttons (offline, search, filter), then the rows on screen. */
 static int rows_base(const App *app)
 {
-    return TAB_COUNT + offline(app) + filtered(app);
+    return TAB_COUNT + offline(app) + searching(app) + filtered(app);
 }
 
 static int rows_shown(const App *app)
@@ -91,6 +113,8 @@ static int targets(const App *app, Target *out)
         out[n++] = (Target){tab_rect(i), 9};
     if (offline(app))
         out[n++] = (Target){bar_button, 8};
+    if (searching(app))
+        out[n++] = (Target){search_clear(app), 8};
     if (filtered(app))
         out[n++] = (Target){filter_button(app), 8};
     for (int i = 0; i < rows_shown(app); i++)
@@ -150,6 +174,22 @@ static void set_tab(App *app, Tab tab)
     app->sel = app->scroll = 0;
 }
 
+static void end_search(App *app)
+{
+    app->opts.query[0] = 0;
+    app_rebuild_list(app);
+    enter(app); /* on the entry it found */
+}
+
+static void search(App *app)
+{
+    if (!ask_text(app->opts.query, sizeof app->opts.query, "Назва гри або автор"))
+        return;
+    app_rebuild_list(app);
+    app->sel = app->scroll = 0;
+    enter(app);
+}
+
 static void open_selected(App *app)
 {
     app->page = app->list[app->sel];
@@ -173,8 +213,14 @@ static void update(App *app, const Input *in)
         app_go(app, SCREEN_HELP);
         return;
     }
-    if (in->down & KEY_Y && offline(app) && app->hub.state != LOAD_RUNNING)
-        hub_start(&app->hub);
+    if (in->down & KEY_Y) {
+        search(app);
+        return;
+    }
+    if (in->down & KEY_B && searching(app)) {
+        end_search(app);
+        return;
+    }
 
     /* the stylus drags the list: a row's height per row */
     if (in->touching && in->touch_y > list_top(app)) {
@@ -204,6 +250,14 @@ static void update(App *app, const Input *in)
             set_tab(app, (Tab)i);
     if (offline(app) && rect_hit(bar_button, in->tap_x, in->tap_y) && app->hub.state != LOAD_RUNNING)
         hub_start(&app->hub);
+    if (searching(app) && rect_hit(search_clear(app), in->tap_x, in->tap_y)) {
+        end_search(app);
+        return;
+    }
+    if (searching(app) && rect_hit(search_text(app), in->tap_x, in->tap_y)) {
+        search(app);
+        return;
+    }
     if (filtered(app) && rect_hit(filter_button(app), in->tap_x, in->tap_y)) {
         app->opts.kinds = KINDS_ALL;
         app_rebuild_list(app);
@@ -224,7 +278,9 @@ static void update(App *app, const Input *in)
 static void draw_empty_top(const App *app)
 {
     const char *title = "Нічого не знайдено", *text = "Змініть фільтри: X на нижньому екрані.";
-    if (app->opts.tab == TAB_INSTALLED) {
+    if (searching(app)) {
+        text = "Y — інший запит, B — скинути пошук.";
+    } else if (app->opts.tab == TAB_INSTALLED) {
         title = "Ще нічого не встановлено";
         text = "Виберіть українізатор на вкладці «Усі» — L повертає туди.";
     } else if (app->opts.tab == TAB_UPDATES) {
@@ -375,6 +431,16 @@ static void draw_bottom(const App *app)
             ui_text_right(bar_button.x + bar_button.w - 8, BAR_Y + 5, 10.5f, FONT_HEAVY, COL_BLUE, bar_action(app));
     }
 
+    if (searching(app)) {
+        float y = search_bar_y(app);
+        char text[96];
+        snprintf(text, sizeof text, "Пошук: %s", app->opts.query);
+        ui_rrect(PAD, y, BOTTOM_W - 2 * PAD, BAR_H, 8, COL_BLUE_BG);
+        ui_icon(ICON_SEARCH, PAD + 12, y + BAR_H / 2, 12, COL_BLUE);
+        draw_text_fit(PAD + 22, y + 5, BOTTOM_W - 2 * PAD - 22 - 64, 10.5f, FONT_HEAVY, COL_BODY, text);
+        ui_text_right(BOTTOM_W - PAD - 8, y + 5, 10.5f, FONT_HEAVY, COL_BLUE, "Скинути");
+    }
+
     if (filtered(app)) {
         float y = filter_bar_y(app);
         ui_rrect(PAD, y, BOTTOM_W - 2 * PAD, BAR_H, 8, COL_BLUE_BG);
@@ -398,9 +464,13 @@ static void draw_bottom(const App *app)
         ui_rrect(BOTTOM_W - 5, y, 3, h, 1.5f, COL_FAINT);
     }
 
-    static const char *const online_hints[] = {"A", "Відкрити", "X", "Фільтри", "SELECT", "Допомога", NULL};
-    const char *const offline_hints[] = {"A", "Відкрити", "Y", bar_action(app), "SELECT", "Допомога", NULL};
-    draw_hints(offline(app) && app->hub.state != LOAD_RUNNING ? offline_hints : online_hints);
+    const char *hints[] = {"A", "Відкрити", "Y", "Пошук", "X", "Фільтри", "SELECT", "Допомога", NULL};
+    if (searching(app)) {
+        hints[6] = "B";
+        hints[7] = "Скинути";
+    }
+    /* A is the one to leave out when four do not fit */
+    draw_hints(hints_width(hints, HINT_GAP_MIN) > BOTTOM_W - 2 * PAD ? hints + 2 : hints);
 }
 
 const Screen screen_catalog = {

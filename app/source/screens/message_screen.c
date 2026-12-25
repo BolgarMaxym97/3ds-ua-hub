@@ -36,6 +36,7 @@ static void update(App *app, const Input *in)
         return;
     if (can_browse(app) && rect_hit(installed, in->tap_x, in->tap_y)) {
         app->opts.tab = TAB_INSTALLED;
+        app->opts.query[0] = 0;
         app_rebuild_list(app);
         app->sel = app->scroll = 0;
         app_go(app, SCREEN_CATALOG);

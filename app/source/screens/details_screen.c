@@ -82,7 +82,8 @@ static void press_main(App *app)
     } else if (item(app)->kind == KIND_CIA) {
         app_install(app, c->variant, -1, false, false);
     } else {
-        bool manual = c->rec && c->rec->manual, risky = c->rec && c->rec->risky;
+        /* a game picked by hand stays a risk; one found by itself only while its version is off */
+        bool manual = c->rec && c->rec->manual, risky = c->version_off || (manual && c->rec->risky);
         app_install(app, c->variant, c->title, manual, risky);
     }
 }
@@ -160,6 +161,16 @@ static void draw_top(const App *app)
         ui_text_wrap(20, y, TOP_W - 40, 10.5f, FONT_BOLD, COL_BODY, text);
         return;
     }
+    if (c->version_off && !installed(app)) {
+        /* Install works, but this is said first */
+        const ErrorInfo *e = error_info(ERR_GAME_VERSION);
+        char text[400], what[256];
+        snprintf(what, sizeof what, e->text, c->version_need);
+        snprintf(text, sizeof text, "%s %s", what, e->steps);
+        y += ui_text_wrap(20, y, TOP_W - 40, 11.5f, FONT_HEAVY, COL_AMBER_TEXT, e->title) + 2;
+        ui_text_wrap(20, y, TOP_W - 40, 10.5f, FONT_BOLD, COL_BODY, text);
+        return;
+    }
     if (must_choose(app)) {
         y += ui_text_wrap(20, y, TOP_W - 40, 11.5f, FONT_HEAVY, COL_AMBER_TEXT, "Для якої гри?") + 2;
         y += ui_text_wrap(20, y, TOP_W - 40, 10.5f, FONT_BOLD, COL_BODY,
@@ -224,7 +235,7 @@ static void draw_installed(const App *app)
     format_tid(tid, sizeof tid, rec->title_id);
     snprintf(game, sizeof game, "%s · %s", rec->region, tid);
     snprintf(when, sizeof when, "%s · v%s", rec->date, rec->version);
-    const char *how = rec->risky    ? "вручну, на свій ризик"
+    const char *how = rec->risky    ? (rec->manual ? "вручну, на свій ризик" : "на свій ризик")
                       : rec->manual ? "вибрано вручну"
                       : rec->nogame ? "без гри"
                       : rec->game_cia ? "разом з грою з каталогу"
@@ -268,7 +279,9 @@ static void draw_bottom(const App *app)
 
     bool update = c->state == ITEM_UPDATE;
     char label[48];
-    if (update)
+    if (c->version_off && c->blocked == ERR_NONE)
+        snprintf(label, sizeof label, update ? "Оновити на свій ризик" : "Встановити на свій ризик");
+    else if (update)
         snprintf(label, sizeof label, "Оновити до v%s", it->version);
     else
         snprintf(label, sizeof label, "%s", it->kind == KIND_PATCH ? "Встановити" : "Встановити програму");
