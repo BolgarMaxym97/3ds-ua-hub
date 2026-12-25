@@ -7,7 +7,7 @@
 - **Патч** — файли перекладу на SD-карті (`luma/titles/<Title ID>/`), гра лишається вашою. Потрібна гра на консолі: встановлена або на картриджі.
 - **Окрема гра (CIA)** — українська версія ставиться як нова програма в меню HOME, поруч з оригіналом. Тільки для ігор, які можна поширювати. Порт, що читає гру з SD-карти (як рушій butterscotch), отримує ще й теку з файлами гри: застосунок качає її після програми й розпаковує в `SD:/3ds/…`.
 
-**Сайт:** [3ds-ua-hub.bolgar-maxym.workers.dev](https://3ds-ua-hub.bolgar-maxym.workers.dev) — каталог усіх перекладів, встановлення застосунку через QR-код і [форма, щоб додати свій переклад](#додати-свій-переклад). Нові переклади й версії — у [RSS](https://3ds-ua-hub.bolgar-maxym.workers.dev/feed/) і [JSON для ботів](docs/FEED.md).
+**Сайт:** [3ds-ua-hub.bolgar-maxym.workers.dev](https://3ds-ua-hub.bolgar-maxym.workers.dev) — каталог усіх перекладів, встановлення застосунку через Universal-Updater чи QR-код і [форма, щоб додати свій переклад](#додати-свій-переклад). Нові переклади й версії — у [RSS](https://3ds-ua-hub.bolgar-maxym.workers.dev/feed/) і [JSON для ботів](docs/FEED.md).
 
 Ідея й рішення: [IDEA.md](IDEA.md). Дизайн усіх екранів: [артефакт](https://claude.ai/artifact/FE7cw2U38XgMqKk3mu7ftn).
 
@@ -46,7 +46,11 @@
 
 ## Встановлення
 
-Найпростіше — [сторінка встановлення](https://3ds-ua-hub.bolgar-maxym.workers.dev/install): у FBI відкрийте **Remote Install → Scan QR Code** і наведіть камеру консолі на QR-код, остання версія встановиться сама. Або візьміть `3ds-ua-hub-<версія>.cia` з Releases, скопіюйте на SD-карту й встановіть через FBI. Після публікації в Universal-DB — через [Universal-Updater](https://github.com/Universal-Team/Universal-Updater), пошук «3DS UA Hub».
+Застосунок є в [Universal-DB](https://db.universal-team.net/3ds/3ds-ua-hub), тож найпростіше поставити його прямо з консолі. Три способи на вибір:
+
+- **[Universal-Updater](https://github.com/Universal-Team/Universal-Updater)** — знайдіть «3DS UA Hub» (лупа ліворуч), відкрийте «Доступні для завантаження» (хмаринка) і виберіть файл `.cia`. Звідти ж ставляться нові версії.
+- **QR-код у FBI** — **Remote Install → Scan QR Code**, наведіть камеру консолі на код зі [сторінки встановлення](https://3ds-ua-hub.bolgar-maxym.workers.dev/install): остання версія встановиться сама.
+- **Вручну** — візьміть `3ds-ua-hub-<версія>.cia` з [Releases](https://github.com/BolgarMaxym97/3ds-ua-hub/releases/latest), скопіюйте на SD-карту й встановіть через FBI.
 
 Програму з каталогу вже поставили самі, через FBI чи Universal-Updater? Якщо її версія збігається з каталогом, застосунок покаже її встановленою, і її можна оновлювати й видаляти звідси.
 
@@ -156,6 +160,6 @@ docker run --rm -v "$PWD:/w" -w /w devkitpro/devkitarm make -C app clean && make
 
 1. Підніміть `VERSION` у `Makefile`, `make test`, `make cia`.
 2. Створіть реліз на GitHub з `build/3ds-ua-hub-<версія>.cia` і `app/3ds-ua-hub.3dsx`.
-3. Universal-DB: подайте застосунок у [Universal-Team/db](https://github.com/Universal-Team/db) (опис, іконка, посилання на репозиторій з релізами). Наступні релізи Universal-DB підхоплює з GitHub Releases.
+3. [Universal-DB](https://db.universal-team.net/3ds/3ds-ua-hub) підхоплює реліз з GitHub Releases сама, зазвичай за кілька годин. Опис, іконка й посилання — у `source/apps/3ds-ua-hub.json` репозиторію [Universal-Team/db](https://github.com/Universal-Team/db), зміни туди — через PR.
 
 Новий формат каталогу, якого старі застосунки не розуміють, — це новий `CATALOG_VERSION` і новий реліз. Додайте в корінь каталогу `"app": "<мінімальна версія застосунку>"`: старі версії покажуть «Оновіть 3DS UA Hub · Потрібна v…» і дадуть переглянути встановлене з останнього каталогу, який розуміють.

@@ -9,4 +9,6 @@ export const CONTACTS = {
   jar: "https://send.monobank.ua/jar/9jJDGho7H8",
   // The Worker redirects it to the CIA of the latest GitHub release (worker/src/download.ts).
   appCia: "/dl/3ds-ua-hub.cia",
+  // The app's page in Universal-DB, the catalog Universal-Updater installs from.
+  universalDb: "https://db.universal-team.net/3ds/3ds-ua-hub",
 } as const;

@@ -3,7 +3,8 @@ import install from "virtual:install";
 import { ContactLinks } from "../components/ContactModal";
 import { CONTACTS } from "../contacts";
 
-// How to put 3DS UA Hub on a console, for someone who has done it never: FBI scans the QR code.
+// How to put 3DS UA Hub on a console, for someone who has done it never: from
+// Universal-Updater, or FBI scans the QR code.
 export function Install() {
   const [copied, setCopied] = useState(false);
   const copy = () =>
@@ -16,6 +17,28 @@ export function Install() {
     <main className="page page--narrow page--stack">
       <h1>Встановити 3DS UA Hub</h1>
       <p className="lead">Застосунок на консолі, з якого переклади з каталогу ставляться в кілька натискань. Встановлення займає хвилину.</p>
+
+      <section className="box">
+        <h2>Через Universal-Updater</h2>
+        <p>
+          Найпростіше, якщо <b>Universal-Updater</b> вже є на консолі: 3DS UA Hub є в його каталозі{" "}
+          <a href={CONTACTS.universalDb} target="_blank" rel="noreferrer">
+            Universal-DB
+          </a>
+          .
+        </p>
+        <ol className="install__steps">
+          <li>Підключіть консоль до Wi-Fi й відкрийте Universal-Updater.</li>
+          <li>
+            Натисніть лупу ліворуч на нижньому екрані й знайдіть <b>3DS UA Hub</b>.
+          </li>
+          <li>
+            Відкрийте «Доступні для завантаження» (хмаринка зі стрілкою) і виберіть файл <span className="mono">.cia</span>.
+          </li>
+          <li>Дочекайтеся кінця встановлення і вийдіть у HOME Menu: там з'явиться 3DS UA Hub.</li>
+        </ol>
+        <p className="small muted">Нові версії Hub ставляться так само. Немає Universal-Updater? Скористайтеся QR-кодом нижче.</p>
+      </section>
 
       <section className="box install">
         <div className="install__qr" dangerouslySetInnerHTML={{ __html: install.svg }} role="img" aria-label="QR-код для встановлення через FBI" />
@@ -43,7 +66,7 @@ export function Install() {
       <section className="box">
         <h2>Що потрібно</h2>
         <p>
-          Консоль з <b>Luma3DS</b> і <b>FBI</b>. Перевірте: увімкніть консоль, затиснувши SELECT, — має відкритися меню Luma. Якщо меню немає, спершу
+          Консоль з <b>Luma3DS</b> і <b>Universal-Updater</b> або <b>FBI</b>. Перевірте: увімкніть консоль, затиснувши SELECT, — має відкритися меню Luma. Якщо меню немає, спершу
           встановіть Luma3DS за інструкцією{" "}
           <a href="https://3ds.hacks.guide/" target="_blank" rel="noreferrer">
             3ds.hacks.guide
@@ -80,6 +103,8 @@ export function Install() {
           <h2>Якщо не виходить</h2>
         </summary>
         <dl className="faq">
+          <dt>Universal-Updater не знаходить 3DS UA Hub</dt>
+          <dd>Перевірте, що відкрито Universal-DB, а не інший UniStore, і оновіть його в налаштуваннях: «Виберіть UniStore...».</dd>
           <dt>QR-код не сканується</dt>
           <dd>Збільште яскравість екрана, тримайте консоль за 20–30 см і без відблисків. Або введіть адресу вручну.</dd>
           <dt>«Помилка мережі» або завантаження не починається</dt>

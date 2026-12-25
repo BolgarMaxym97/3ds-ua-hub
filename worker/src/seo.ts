@@ -159,9 +159,9 @@ function describe(path: string, list: Item[]): Page {
   switch (path) {
     case "/install":
       return simple(path, "Як встановити 3DS UA Hub на Nintendo 3DS",
-        "Покрокова інструкція: встановлення застосунку 3DS UA Hub на Nintendo 3DS через FBI і QR-код, вручну з SD-картки, відповіді на часті питання.",
+        "Покрокова інструкція: встановлення застосунку 3DS UA Hub на Nintendo 3DS через Universal-Updater, QR-код у FBI або вручну з SD-картки, відповіді на часті питання.",
         "Як встановити 3DS UA Hub",
-        "Відкрийте FBI → Remote Install → Scan QR Code і наведіть камеру консолі на QR-код на цій сторінці. Потрібні Luma3DS і FBI.");
+        "Знайдіть «3DS UA Hub» в Universal-Updater і встановіть файл .cia. Або відкрийте FBI → Remote Install → Scan QR Code і наведіть камеру консолі на QR-код на цій сторінці. Потрібна Luma3DS.");
     case "/translators":
       return simple(path, "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
         "Інструменти для українізаторів ігор Nintendo 3DS: скіли для ШІ-агентів (Claude Code та інших) — витяг тексту, шрифти з і ї є ґ, текстури, пакування Luma-патча.",
