@@ -109,6 +109,16 @@ describe("GET /v1/catalog", () => {
     expect(catalog.items[0]).toMatchObject({ slug: "3ds-ua", pinned: true });
   });
 
+  it("keeps the date it was added when an update comes", async () => {
+    await seedMario();
+    await env.DB.exec("UPDATE catalog_events SET at = '2026-10-20T00:00:00Z' WHERE slug = 'super-mario-3d-land'");
+    await env.DB.exec("UPDATE translations SET version = '1.1.0', updated_at = '2026-12-01T00:00:00Z' WHERE slug = 'super-mario-3d-land'");
+
+    const catalog = (await (await SELF.fetch(URL)).json()) as { items: any[] };
+
+    expect(catalog.items[0]).toMatchObject({ version: "1.1.0", added: "2026-10-20T00:00:00Z", updated: "2026-12-01T00:00:00Z" });
+  });
+
   it("counts consoles that installed a translation", async () => {
     await seedMario();
     await env.DB.prepare(

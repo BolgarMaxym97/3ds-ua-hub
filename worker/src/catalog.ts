@@ -58,7 +58,7 @@ interface VariantRow {
 }
 
 export async function buildCatalog(db: D1Database): Promise<string> {
-  const [translations, variants, installs, screenshots] = await db.batch([
+  const [translations, variants, installs, screenshots, added] = await db.batch([
     db.prepare(
       `SELECT slug, title, kind, version, released_at, description, changelog, authors, authors_url,
               text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, web_image_sha256, web_image_type, partners_allowed, updated_at
@@ -80,6 +80,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
        FROM screenshots s JOIN translations t ON t.slug = s.slug
        WHERE t.published = 1 ORDER BY s.slug, s.position`,
     ),
+    // When it first appeared here: released_at and updated_at move with every update.
+    db.prepare("SELECT slug, MIN(at) AS at FROM catalog_events GROUP BY slug"),
   ]);
 
   const bySlug = new Map<string, VariantRow[]>();
@@ -96,6 +98,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
   }
   const counts = new Map((installs.results as { slug: string; n: number }[]).map((r) => [r.slug, r.n]));
 
+  const addedAt = new Map((added.results as { slug: string; at: string }[]).map((r) => [r.slug, r.at]));
+
   // A CIA whose link the daily check found broken (links.ts) stays out until it works again; a
   // translation left with no variant at all goes with it.
   const live = (translations.results as unknown as TranslationRow[]).filter((t) => {
@@ -110,6 +114,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     kind: t.kind,
     version: t.version,
     released: t.released_at,
+    // for the website's "Нові" sort; the app does not use it
+    added: addedAt.get(t.slug) ?? t.updated_at,
     updated: t.updated_at,
     description: t.description,
     changelog: t.changelog,

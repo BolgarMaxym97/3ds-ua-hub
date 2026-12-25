@@ -93,6 +93,11 @@ a.other-hub { cursor: pointer; }
 .segmented { display: flex; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 4px; }
 .segmented button { border: 0; border-radius: 7px; padding: 0 12px; min-height: 36px; font-size: 13px; font-weight: 500; cursor: pointer; background: transparent; color: var(--muted); }
 .segmented button[aria-pressed="true"] { background: #2f3440; color: #fff; }
+.toolbar:has(+ .toolbar) { margin-bottom: 12px; }
+.select { display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0 10px 0 14px; min-height: 44px; font-size: 13px; }
+.select select { flex: 1; min-width: 0; min-height: 42px; border: 0; outline: none; background: var(--surface); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; }
+.select:focus-within { border-color: var(--blue); }
+.found { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; }
 
 /* catalog cards */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }

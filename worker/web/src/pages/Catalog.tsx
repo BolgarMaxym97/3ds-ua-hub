@@ -1,22 +1,36 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ANY_REGION, formatDate, regionLabel, regionsOf, type CatalogItem } from "../api";
+import { addedAt, ALL, applyView, DEFAULT_VIEW, isFiltered, KINDS, READINESS, readView, SORTS, writeView, type CatalogView } from "../catalogView";
 import { Cover, GameIcon } from "../components/GameIcon";
 import type { ContactReason } from "../components/ContactModal";
 import { plural } from "../plural";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
 
-const ALL = "all";
-
 export function Catalog({ api, onContact }: { api: string; onContact: (reason: ContactReason) => void }) {
   const catalog = useCatalog(api);
-  const [query, setQuery] = useState("");
-  const [region, setRegion] = useState(ALL);
+  const [saved, setSaved] = useState(() => readView(location.search));
+
+  // Back and forward, and a link to the plain catalog from the catalog itself.
+  useEffect(() => {
+    const update = () => setSaved(readView(location.search));
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, []);
 
   const items = catalog.status === "ready" ? catalog.items : [];
   // a CIA for every region shows under each of them, not as a button of its own
   const regions = useMemo(() => [...new Set(items.flatMap(regionsOf))].filter((r) => r !== ANY_REGION), [items]);
-  const shown = useMemo(() => filter(items, query, region), [items, query, region]);
+  // a region from the address that the catalog does not have (any more) filters nothing
+  const view = useMemo(() => (regions.includes(saved.region) ? saved : { ...saved, region: ALL }), [saved, regions]);
+  const shown = useMemo(() => applyView(items, view), [items, view]);
+
+  // Replaces the address: the Back button leaves the catalog, not one filter at a time.
+  const change = (part: Partial<CatalogView>) => {
+    const next = { ...saved, ...part };
+    setSaved(next);
+    history.replaceState(null, "", location.pathname + writeView(location.search, next) + location.hash);
+  };
 
   return (
     <main className="page">
@@ -50,17 +64,21 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
             <path d="M11 11l3 3" />
           </svg>
           <span className="visually-hidden">Пошук</span>
-          <input type="search" placeholder="Пошук гри або автора" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input type="search" placeholder="Пошук гри або автора" value={view.query} onChange={(e) => change({ query: e.target.value })} />
         </label>
+        <Select label="Сортування" options={SORTS} value={view.sort} onChange={(sort) => change({ sort })} />
+      </div>
+      <div className="toolbar">
         {regions.length > 1 && (
-          <div role="group" aria-label="Регіон" className="segmented">
-            {[ALL, ...regions].map((r) => (
-              <button key={r} type="button" aria-pressed={region === r} onClick={() => setRegion(r)}>
-                {r === ALL ? "Усі регіони" : r}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Регіон"
+            options={Object.fromEntries([ALL, ...regions].map((r) => [r, r === ALL ? "Усі регіони" : r]))}
+            value={view.region}
+            onChange={(region) => change({ region })}
+          />
         )}
+        <Segmented label="Тип" options={KINDS} value={view.kind} onChange={(kind) => change({ kind })} />
+        <Select label="Готовність" options={READINESS} value={view.ready} onChange={(ready) => change({ ready })} />
       </div>
 
       {catalog.status === "loading" && <p className="muted center">Завантажуємо каталог…</p>}
@@ -85,9 +103,19 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
 
       {catalog.status === "ready" && (
         <>
+          {isFiltered(view) && (
+            <p className="found small muted">
+              <span role="status">
+                Знайдено {shown.length} з {items.length}
+              </span>
+              <button type="button" className="link-button" onClick={() => change({ ...DEFAULT_VIEW, sort: view.sort })}>
+                Скинути фільтри
+              </button>
+            </p>
+          )}
           <div className="grid">
             {shown.map((item) => (
-              <Card key={item.slug} api={api} item={item} />
+              <Card key={item.slug} api={api} item={item} date={view.sort === "new" ? `Додано ${formatDate(addedAt(item))}` : formatDate(item.updated)} />
             ))}
           </div>
           {shown.length === 0 && <p className="muted center">Нічого не знайдено.</p>}
@@ -97,7 +125,41 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
   );
 }
 
-function Card({ api, item }: { api: string; item: CatalogItem }) {
+interface ChoiceProps<T extends string> {
+  label: string;
+  options: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+}
+
+function Segmented<T extends string>({ label, options, value, onChange }: ChoiceProps<T>) {
+  return (
+    <div role="group" aria-label={label} className="segmented">
+      {(Object.keys(options) as T[]).map((key) => (
+        <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>
+          {options[key]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Select<T extends string>({ label, options, value, onChange }: ChoiceProps<T>) {
+  return (
+    <label className="select">
+      <span className="muted">{label}:</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {(Object.keys(options) as T[]).map((key) => (
+          <option key={key} value={key}>
+            {options[key]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Card({ api, item, date }: { api: string; item: CatalogItem; date: string }) {
   return (
     <Link href={`/t/${encodeURIComponent(item.slug)}`} className="card">
       <Cover api={api} item={item} className="card__cover" />
@@ -120,7 +182,7 @@ function Card({ api, item }: { api: string; item: CatalogItem }) {
       {item.text !== null && <Progress label="Текст" value={item.text} />}
       <div className="card__foot small muted">
         <span>{item.installs > 0 ? `${item.installs.toLocaleString("uk-UA")} ${plural(item.installs, "встановлення", "встановлення", "встановлень")}` : "Новий"}</span>
-        <span>{formatDate(item.updated)}</span>
+        <span>{date}</span>
       </div>
     </Link>
   );
@@ -137,14 +199,5 @@ export function Progress({ label, value }: { label: string; value: number }) {
         <div className={value >= 100 ? "progress__bar" : "progress__bar progress__bar--partial"} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
       </div>
     </div>
-  );
-}
-
-function filter(items: CatalogItem[], query: string, region: string): CatalogItem[] {
-  const q = query.trim().toLowerCase();
-  return items.filter(
-    (item) =>
-      (region === ALL || regionsOf(item).includes(region) || regionsOf(item).includes(ANY_REGION)) &&
-      (q === "" || `${item.title} ${item.authors ?? ""}`.toLowerCase().includes(q)),
   );
 }

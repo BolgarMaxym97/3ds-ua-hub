@@ -18,6 +18,7 @@ export interface CatalogItem {
   kind: "patch" | "cia";
   version: string;
   released: string | null;
+  added?: string; // when it first appeared in the catalog; older catalogs lack it
   updated: string;
   description: string | null;
   changelog: string | null;
@@ -35,7 +36,7 @@ export interface CatalogItem {
   variants: Variant[];
 }
 
-const byTitle = new Intl.Collator("uk", { sensitivity: "base", numeric: true });
+export const byTitle = new Intl.Collator("uk", { sensitivity: "base", numeric: true });
 
 export async function fetchCatalog(api: string, signal?: AbortSignal): Promise<CatalogItem[]> {
   const response = await fetch(`${api}/catalog`, { signal });
