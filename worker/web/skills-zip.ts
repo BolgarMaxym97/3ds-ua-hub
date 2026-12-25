@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { zipSync } from "fflate";
 import type { Plugin } from "vite";
+import { MCP_COMMAND } from "./src/mcp.ts";
 
 const SKILLS = join(import.meta.dirname, "../../skills");
 const FILE = "downloads/3ds-ua-translation-skills.zip";
@@ -28,7 +29,7 @@ Claude Code: скопіюйте теку ukrainian-3ds-game-translation у ~/.cl
 
 Готовий переклад додавайте в каталог: https://3ds-ua-hub.bolgar-maxym.workers.dev/upload
 або просто з агента, через MCP-сервер:
-claude mcp add 3ds-ua-hub -- npx -y 3ds-ua-hub-mcp@latest
+${MCP_COMMAND}
 `;
 
 function files(dir: string): string[] {

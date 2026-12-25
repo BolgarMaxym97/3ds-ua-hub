@@ -1,5 +1,6 @@
-// One file with everything inside, so that npx downloads only this package. The checks come from
-// ../worker/src: the same code the website and the GitHub Action run.
+// One file with everything inside: the website serves it (worker/web/mcp-file.ts) and authors' agents
+// run it with `node -e "fetch(...).then(eval)"`, so it is one plain script, not a module. The checks
+// come from ../worker/src: the same code the website and the GitHub Action run.
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -14,12 +15,11 @@ const { metafile } = await build({
   bundle: true,
   platform: "node",
   target: "node20",
-  format: "esm",
-  outfile: "dist/index.js",
+  format: "iife",
+  outfile: "dist/index.cjs",
   alias: { fflate: join(here, "node_modules/fflate") },
   define: { __VERSION__: JSON.stringify(version) },
-  // some dependencies are CommonJS and ask for node's own modules with require()
-  banner: { js: '#!/usr/bin/env node\nimport { createRequire as __createRequire } from "node:module";\nconst require = __createRequire(import.meta.url);' },
+  banner: { js: "// 3ds-ua-hub-mcp " + version + ". Licences of what is inside: /downloads/3ds-ua-hub-mcp-licenses.txt" },
   metafile: true,
   logLevel: "warning",
 });

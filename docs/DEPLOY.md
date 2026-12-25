@@ -159,7 +159,8 @@ npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0023_ema
 npx wrangler deploy
 ```
 
-Після деплою опублікуйте пакет: docs/MCP.md, «Публікація в npm».
+Сам сервер викладається разом із сайтом (`worker/web/mcp-file.ts`), тож перед першим деплоєм
+потрібен `npm ci` у `mcp/`.
 
 ## RSS і JSON про нові переклади
 

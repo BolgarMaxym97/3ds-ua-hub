@@ -108,7 +108,7 @@ CRC джерела і на чужій версії робить `svcBreak(PANIC)
 
 ## 3DS UA Hub (форма `/upload`, `docs/UPLOAD.md`)
 
-- Надіслати можна з агента: `claude mcp add 3ds-ua-hub -- npx -y 3ds-ua-hub-mcp@latest` (`check_submission` →
+- Надіслати можна з агента через MCP (команда: https://3ds-ua-hub.bolgar-maxym.workers.dev/mcp) (`check_submission` →
   підсумок і згода людини → `request_code` → `submit`). Код з листа називає людина.
 - Архів — з текою гри (`luma/titles/<TID>/…` або `<TID>/…`). У корені теки гри дозволені лише `code.ips`,
   `locale.txt`, `check.txt`, `exheader.bin` і теки (`romfs/`, `ua/`…); інший файл — помилка `UNKNOWN_FILE`.

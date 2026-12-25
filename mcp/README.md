@@ -10,7 +10,7 @@ MCP-сервер для авторів українських перекладі
 Claude Code:
 
 ```bash
-claude mcp add 3ds-ua-hub -- npx -y 3ds-ua-hub-mcp@latest
+claude mcp add 3ds-ua-hub -- node -e "fetch('https://3ds-ua-hub.bolgar-maxym.workers.dev/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"
 ```
 
 Claude Desktop та інші клієнти:
@@ -18,10 +18,15 @@ Claude Desktop та інші клієнти:
 ```json
 {
   "mcpServers": {
-    "3ds-ua-hub": { "command": "npx", "args": ["-y", "3ds-ua-hub-mcp@latest"] }
+    "3ds-ua-hub": {
+      "command": "node",
+      "args": ["-e", "fetch('https://3ds-ua-hub.bolgar-maxym.workers.dev/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"]
+    }
   }
 }
 ```
+
+Команда щоразу бере останню версію із сайту Hub, оновлювати нічого не треба.
 
 Далі просто скажіть агенту: «надішли цей переклад у 3DS UA Hub».
 

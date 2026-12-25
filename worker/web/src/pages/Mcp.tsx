@@ -1,15 +1,6 @@
 import { useState } from "react";
+import { MCP_COMMAND, MCP_CONFIG } from "../mcp";
 import { Link } from "../router";
-
-const COMMAND = "claude mcp add 3ds-ua-hub -- npx -y 3ds-ua-hub-mcp@latest";
-const CONFIG = `{
-  "mcpServers": {
-    "3ds-ua-hub": {
-      "command": "npx",
-      "args": ["-y", "3ds-ua-hub-mcp@latest"]
-    }
-  }
-}`;
 
 const TOOLS: [name: string, what: string][] = [
   ["find_translation", "шукає гру в каталозі: новий це переклад чи оновлення"],
@@ -39,11 +30,12 @@ export function Mcp() {
         <p>
           Потрібен Node.js 20 або новіший. Для <b>Claude Code</b> виконайте в терміналі:
         </p>
-        <Snippet text={COMMAND} />
+        <Snippet text={MCP_COMMAND} />
         <p>
           Для <b>Claude Desktop</b> та інших агентів додайте в налаштування MCP:
         </p>
-        <Snippet text={CONFIG} />
+        <Snippet text={MCP_CONFIG} />
+        <p className="small muted">Команда щоразу бере останню версію з цього сайту, тож оновлювати нічого не треба.</p>
         <p>Далі скажіть агенту: «надішли цей переклад у 3DS UA Hub».</p>
       </section>
 

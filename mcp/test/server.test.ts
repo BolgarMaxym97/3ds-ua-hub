@@ -1,4 +1,7 @@
 import { mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -226,9 +229,15 @@ describe("the rest", () => {
   });
 });
 
-it("the built file answers over stdio", async () => {
+it("the built file, run from an address, answers over stdio", async () => {
   const stdio = new Client({ name: "test", version: "1" });
-  await stdio.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, "../dist/index.js")] }));
+  // as the website's command does (worker/web/src/mcp.ts), from this computer
+  const file = await readFile(join(import.meta.dirname, "../dist/index.cjs"));
+  const site = http.createServer((_, res) => res.end(file)).listen(0, "127.0.0.1");
+  await once(site, "listening");
+  const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
+  await stdio.connect(new StdioClientTransport({ command: process.execPath, args: ["-e", `fetch('${url}').then(r=>r.text()).then(eval)`] }));
+  site.close();
   const { tools } = await stdio.listTools();
   expect(tools.map((t) => t.name)).toEqual(["find_translation", "check_submission", "request_code", "submit", "submission_status"]);
   await stdio.close();
