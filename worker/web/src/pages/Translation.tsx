@@ -47,7 +47,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
           <div className="detail__title">
             <GameIcon api={api} item={item} size={64} />
             <div>
-              <h1>{item.title}</h1>
+              <h1>{item.title} українською</h1>
               {item.authors && (
                 <p className="muted">
                   Переклад: <Authors item={item} />

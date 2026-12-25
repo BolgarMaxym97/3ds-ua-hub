@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
 const ORIGIN = "https://hub.example";
+const SITE = env.SITE_URL; // the address search engines are given, whatever address the request came to
 const SHA = (c: string) => c.repeat(64);
 
 async function seed() {
@@ -55,7 +56,7 @@ describe("website pages for search engines", () => {
     const html = await response.text();
 
     expect(html).toContain("<title>Українські переклади ігор для Nintendo 3DS — 3DS UA Hub</title>");
-    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/">`);
+    expect(html).toContain(`<link rel="canonical" href="${SITE}/">`);
     expect(html).toContain('href="/t/kirby">Kirby &lt;Planet&gt; Robobot</a>');
     expect(html).not.toContain("Hidden Game");
     expect(html).toContain("1 переклад.");
@@ -68,7 +69,7 @@ describe("website pages for search engines", () => {
 
     expect(html).toContain("<title>Kirby &lt;Planet&gt; Robobot українською — переклад для Nintendo 3DS | 3DS UA Hub</title>");
     expect(html).toContain('content="Український переклад Kirby &lt;Planet&gt; Robobot для Nintendo 3DS. Перекладено «все» &amp; навіть меню."');
-    expect(html).toContain(`<meta property="og:image" content="${ORIGIN}/v1/f/kirby/web.jpg">`);
+    expect(html).toContain(`<meta property="og:image" content="${SITE}/v1/f/kirby/web.jpg">`);
     expect(html).toContain("<h1>Kirby &lt;Planet&gt; Robobot — український переклад</h1>");
     expect(html).toContain("регіони: EUR");
   });
@@ -86,7 +87,7 @@ describe("website pages for search engines", () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain("<title>Повідомити про проблему — 3DS UA Hub</title>");
-    expect(html).toContain(`<link rel="canonical" href="${ORIGIN}/feedback">`);
+    expect(html).toContain(`<link rel="canonical" href="${SITE}/feedback">`);
   });
 
   it("keeps personal pages out of the index", async () => {
@@ -96,16 +97,32 @@ describe("website pages for search engines", () => {
 
   it("lists the pages in sitemap.xml and points robots.txt at it", async () => {
     const sitemap = await (await SELF.fetch(`${ORIGIN}/sitemap.xml`)).text();
-    expect(sitemap).toContain(`<loc>${ORIGIN}/</loc><lastmod>2026-11-05</lastmod>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/install</loc>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/support</loc>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/mcp</loc>`);
-    expect(sitemap).toContain(`<loc>${ORIGIN}/feedback</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/</loc><lastmod>2026-11-05</lastmod>`);
+    expect(sitemap).toContain(`<loc>${SITE}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
+    expect(sitemap).toContain(`<loc>${SITE}/install</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/support</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/mcp</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/feedback</loc>`);
     expect(sitemap).not.toContain("hidden");
 
     const robots = await (await SELF.fetch(`${ORIGIN}/robots.txt`)).text();
-    expect(robots).toContain(`Sitemap: ${ORIGIN}/sitemap.xml`);
+    expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`);
     expect(robots).toContain("Disallow: /my");
+  });
+
+  // Googlebot runs the SPA, which replaces the HTML served here with what it loads from the API:
+  // a request robots.txt forbids leaves an error message in place of the page.
+  it("lets crawlers load the data the pages are drawn from", async () => {
+    const lines = (await (await SELF.fetch(`${ORIGIN}/robots.txt`)).text()).split("\n");
+    for (const path of ["/v1/catalog", "/v1/f/", "/v1/upload/status", "/v1/feedback"]) {
+      expect(lines, path).toContain(`Allow: ${path}`);
+    }
+    expect(lines).toContain("Disallow: /v1/");
+  });
+
+  it("names the https address as canonical on a page asked for over plain http", async () => {
+    const html = await (await SELF.fetch("http://hub.example/t/kirby")).text();
+    expect(html).toContain(`<link rel="canonical" href="${SITE}/t/kirby">`);
+    expect(SITE).toMatch(/^https:/);
   });
 });
