@@ -27,8 +27,8 @@
 		"not_found_handling": "single-page-application",
 		// The pages (src/seo.ts isPage), and /3ds, /3ds/*: the site's old addresses, 301 to the new ones.
 		"run_worker_first": [
-			"/v1/*", "/dl/*", "/robots.txt", "/sitemap.xml",
-			"/", "/t/*", "/install", "/translators", "/upload", "/support", "/my", "/feedback", "/submission/*",
+			"/v1/*", "/dl/*", "/robots.txt", "/sitemap.xml", "/feed", "/feed/*", "/api/*",
+			"/", "/t/*", "/install", "/translators", "/mcp", "/upload", "/support", "/my", "/feedback", "/submission/*",
 			"/3ds", "/3ds/*"
 		]
 	},
@@ -52,7 +52,10 @@
 		// Game Shelf's hub API (src/gameshelf.ts): the hourly Cron imports new translations from it;
 		// without the GAMESHELF_KEY secret it does nothing. At most GAMESHELF_PER_RUN imports start per hour.
 		"GAMESHELF_URL": "https://gameshelf.com.ua/api/v1/hub3ds",
-		"GAMESHELF_PER_RUN": "2"
+		"GAMESHELF_PER_RUN": "2",
+		// A checked submission the moderator left undecided this long goes to the backup moderator
+		// too (secret BACKUP_TG_ID, src/telegram.ts).
+		"BACKUP_AFTER_HOURS": "24"
 	},
 	// Per IP and minute: starting a submission, and everything else under /v1/submissions.
 	// PARTNER_LIMIT: per partner token and minute, /v1/partner/*.

@@ -144,6 +144,10 @@ export function clean(value: unknown, multiline = false): string {
   return text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+export function isEmail(email: string): boolean {
+  return email.length <= 254 && EMAIL.test(email);
+}
+
 // The catalog's key for a translation: from the game's title, Latin letters and digits only.
 export function slugify(title: string): string {
   return title
@@ -197,7 +201,7 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
   else meta.textures_pct = textures;
 
   const email = imported ? null : clean(body.email).toLowerCase();
-  if (email !== null && (email.length > 254 || !EMAIL.test(email))) add("email", "Вкажіть справжню адресу пошти.");
+  if (email !== null && !isEmail(email)) add("email", "Вкажіть справжню адресу пошти.");
 
   const format: SubmissionFormat = !imported && body.format === "cia" ? "cia" : "patch";
   const cia = format === "cia";

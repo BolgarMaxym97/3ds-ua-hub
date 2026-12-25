@@ -9,7 +9,8 @@ declare global {
     VERDICT_HMAC?: string; // shared with the GitHub Action: signs its requests (src/action-auth.ts)
     TG_BOT_TOKEN?: string; // the moderation bot, from @BotFather
     TG_WEBHOOK_SECRET?: string; // setWebhook's secret_token: Telegram sends it back with each update
-    ADMIN_TG_ID?: string; // the moderator's numeric Telegram id: the only one whose buttons count
+    ADMIN_TG_ID?: string; // the moderator's numeric Telegram id
+    BACKUP_TG_ID?: string; // the backup moderator's: gets what waited BACKUP_AFTER_HOURS; without it nobody does
     GAMESHELF_KEY?: string; // Game Shelf's hub key (gsh_...); without it the import is off
   }
 }

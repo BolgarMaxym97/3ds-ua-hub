@@ -2,6 +2,8 @@
 //
 // GET  /v1/upload/status                    - is the form open: {open, reason, turnstile}
 // POST /v1/submissions                      - Turnstile + the form; reserves space -> {id, token, slug}
+//                                              (without a browser: a code from a letter instead of Turnstile)
+// POST /v1/submissions/code                 - sends that code - email-code.ts
 //                                              (a CIA by link: the link is tried first, nothing to upload but the pictures)
 // PUT  /v1/submissions/<id>/<patch|icon|banner> - one file, streamed into R2 incoming/<id>/
 // POST /v1/submissions/<id>/finalize        - quick checks on what arrived -> validating
@@ -22,8 +24,9 @@ import { probeLink, type LinkProblem } from "./link";
 import { checkWebImage, IMAGES, WEB_IMAGE } from "./validate/content";
 import { closedReason, MAX_PER_IP_DAY, readUsage, recordUsage } from "./quota";
 import { handleAction } from "./action";
+import { emailCodeProblem, sendEmailCode, sweepEmailCodes, useEmailCode } from "./email-code";
 import { ownerConfirmed, sweepOwnerCodes, useOwnerCode } from "./owner";
-import { failureOf, notifyFailure, notifyModerator } from "./telegram";
+import { failureOf, notifyBackup, notifyFailure, notifyModerator } from "./telegram";
 import type { Outbound } from "./outbound";
 import { checkImage } from "./validate/content";
 import { checkStructure, type Issue } from "./validate/rules";
@@ -87,6 +90,7 @@ interface Row {
   updated_at: string;
   expires_at: string | null;
   notified_at?: string | null;
+  backup_notified_at?: string | null; // migrations/0021
   source?: "gameshelf" | null; // migrations/0014: null - the website
   gs_id?: number | null;
   upload_error?: string | null; // migrations/0019
@@ -118,6 +122,7 @@ export async function handleSubmissions(request: Request, env: Env, ctx: Executi
   const { pathname } = new URL(request.url);
   if (pathname === "/v1/upload/status") return request.method === "GET" ? uploadStatus(env) : notAllowed(["GET"]);
   if (pathname === "/v1/submissions") return request.method === "POST" ? create(request, env, out) : notAllowed(["POST"]);
+  if (pathname === "/v1/submissions/code") return request.method === "POST" ? sendEmailCode(request, env, out) : notAllowed(["POST"]);
   if (pathname === "/v1/submissions/mine") return request.method === "GET" ? mine(request, env) : notAllowed(["GET"]);
 
   const fromAction = await handleAction(request, env, ctx, out);
@@ -156,7 +161,12 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
   if (!form) return json({ error: "BAD_FORM", message: errors[0].message, errors }, 400);
 
   const ip = request.headers.get("CF-Connecting-IP");
-  if (!(await out.verifyTurnstile(typeof raw.turnstile === "string" ? raw.turnstile : "", ip))) {
+  // Sent without a browser: the code proves the email, so a person, and an update's owner.
+  const emailCode = typeof raw.email_code === "string" ? raw.email_code.trim() : null;
+  if (emailCode !== null) {
+    const problem = await emailCodeProblem(env, form.email ?? "", emailCode);
+    if (problem) return problem;
+  } else if (!(await out.verifyTurnstile(typeof raw.turnstile === "string" ? raw.turnstile : "", ip))) {
     return fail(403, "TURNSTILE", "Перевірка «я не робот» не пройшла. Оновіть сторінку й спробуйте ще раз.");
   }
 
@@ -181,8 +191,13 @@ async function create(request: Request, env: Env, out: Outbound): Promise<Respon
     return fail(429, "DAILY_LIMIT", `З однієї адреси можна надіслати ${MAX_PER_IP_DAY} заявки на добу. Спробуйте завтра або напишіть мені.`);
   }
 
-  const target = await submissionTarget(request, env, raw, form);
+  const target = await submissionTarget(request, env, raw, form, emailCode !== null);
   if (target instanceof Response) return target;
+  // Used up only now: whatever was refused above leaves the code for the next try.
+  if (emailCode !== null) {
+    const used = await useEmailCode(env, form.email ?? "", emailCode);
+    if (used) return used;
+  }
   const { kind, slug, token } = target;
 
   const id = randomHex(8);
@@ -202,6 +217,7 @@ async function submissionTarget(
   env: Env,
   raw: Record<string, unknown>,
   form: SubmissionForm,
+  emailProven: boolean, // by a code sent with the form (src/email-code.ts)
 ): Promise<{ kind: "new" | "update"; slug: string; token: string } | Response> {
   if (raw.kind !== "update") {
     const slug = slugFor(form.meta);
@@ -218,7 +234,10 @@ async function submissionTarget(
   const byEmail = existing.owner_email !== null;
   let token = newToken();
   if (byEmail) {
-    if (form.email !== existing.owner_email || !(await ownerConfirmed(env.DB, slug))) {
+    if (emailProven && form.email !== existing.owner_email) {
+      return fail(403, "EMAIL_MISMATCH", "Це не та пошта, з якої надсилали переклад. Вкажіть ту саму адресу або напишіть мені.");
+    }
+    if (form.email !== existing.owner_email || !(emailProven || (await ownerConfirmed(env.DB, slug)))) {
       return fail(403, "OWNER_NOT_CONFIRMED", "Підтвердьте пошту власника кодом з листа (крок 1).");
     }
   } else if (!existing.owner_token_hash) {
@@ -234,7 +253,7 @@ async function submissionTarget(
   if (form.meta.version === existing.version) return fail(409, "SAME_VERSION", `Версія ${existing.version} уже в каталозі. Вкажіть нову версію.`);
   if (await pending(env.DB, slug)) return fail(409, "SLUG_PENDING", "Попереднє оновлення ще чекає на перевірку.");
   // Used up only now: a mistake in the form above leaves the code for the next try.
-  if (byEmail) await useOwnerCode(env.DB, slug);
+  if (byEmail && !emailProven) await useOwnerCode(env.DB, slug);
   return { kind: "update", slug, token };
 }
 
@@ -549,8 +568,10 @@ export async function sweep(env: Env, out: Outbound): Promise<void> {
     "SELECT * FROM submissions WHERE status = 'review' AND notified_at IS NULL ORDER BY updated_at LIMIT 3",
   ).all<Row>();
   for (const row of unsent) await notifyModerator(env, out, row, env.SITE_URL);
+  await notifyBackup(env, out, env.SITE_URL);
 
   await sweepOwnerCodes(env.DB);
+  await sweepEmailCodes(env.DB);
   await recordUsage(env);
 }
 
@@ -636,7 +657,7 @@ export function isoIn(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function today(): string {
+export function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
@@ -678,7 +699,7 @@ export async function sha256hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function hmac(key: string, text: string): Promise<string> {
+export async function hmac(key: string, text: string): Promise<string> {
   const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
   return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");

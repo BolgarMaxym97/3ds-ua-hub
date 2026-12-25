@@ -9,7 +9,7 @@ import type { Outbound } from "../src/outbound";
 import { variantKeys } from "../src/publish";
 import { handleTelegram } from "../src/telegram";
 import { handleOwners } from "../src/owner";
-import { handleSubmissions, incomingKey } from "../src/submissions";
+import { handleSubmissions, incomingKey, sweep } from "../src/submissions";
 import { crc32 } from "../src/validate/content";
 import { decodePng, deepCheck, sha256 } from "../src/validate/deep";
 import { readDirectory } from "../src/validate/zip";
@@ -97,6 +97,8 @@ describe("deep check", () => {
 // --- the Worker's routes for the Action
 
 const mails: string[] = [];
+let tgDown: string | null = null; // the chat Telegram refuses to write to
+const chatOf = (body: Record<string, unknown> | FormData) => String(body instanceof FormData ? body.get("chat_id") : body.chat_id);
 const tg: { method: string; body: Record<string, unknown> | FormData }[] = [];
 const out: Outbound = {
   link: async () => new Response("nope", { status: 404 }),
@@ -107,6 +109,7 @@ const out: Outbound = {
   gameshelf: async () => null,
   telegram: async (method, body) => {
     tg.push({ method, body });
+    if (tgDown !== null && chatOf(body) === tgDown) return null;
     return { message_id: 1 };
   },
 };
@@ -186,6 +189,7 @@ async function status(id: string) {
 beforeEach(async () => {
   mails.length = 0;
   tg.length = 0;
+  tgDown = null;
   await env.DB.batch([
     env.DB.prepare("DELETE FROM submissions"),
     env.DB.prepare("DELETE FROM owner_codes"),
@@ -342,6 +346,8 @@ describe("moderation", () => {
 
     const catalog = await SELF.fetch(`${BASE}/v1/catalog`);
     expect(await catalog.text()).toContain(row!.slug);
+    const events = await env.DB.prepare("SELECT type, version FROM catalog_events WHERE slug = ?").bind(row!.slug).all(); // src/feed.ts
+    expect(events.results).toEqual([{ type: "new", version: "1.0.0" }]);
 
     tg.length = 0;
     await tap(`pub:${id}`); // a second tap changes nothing
@@ -377,6 +383,113 @@ describe("moderation", () => {
       "g/patch/1.0/eurb.zip",
       "g/patch/1.0/usa.zip",
     ]);
+  });
+});
+
+describe("the backup moderator", () => {
+  const BACKUP = 5353;
+  const sentTo = (chat: number) => tg.filter((c) => chatOf(c.body) === String(chat));
+  const textsTo = (chat: number) => sentTo(chat).map((c) => String((c.body as { text?: string }).text ?? "")).join("\n");
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+  // A submission the moderator got `hours` ago, after one run of the Cron.
+  async function waited(hours: number, worker: Env = env): Promise<string> {
+    const id = await reviewed();
+    await env.DB.prepare("UPDATE submissions SET notified_at = ? WHERE id = ?").bind(hoursAgo(hours), id).run();
+    tg.length = 0;
+    await sweep(worker, out);
+    return id;
+  }
+
+  it("leaves a submission younger than a day to the moderator", async () => {
+    await waited(23);
+    expect(tg).toEqual([]);
+  });
+
+  it("gets a day-old one once, with everything but the author's email, and the moderator is told", async () => {
+    const id = await waited(25);
+    expect(sentTo(BACKUP).map((c) => c.method)).toEqual(["sendMediaGroup", "sendMessage", "sendMessage", "sendDocument"]);
+    expect(JSON.stringify(sentTo(BACKUP)[1].body)).toContain(`pub:${id}`);
+    expect(JSON.stringify(sentTo(BACKUP).map((c) => c.body))).not.toContain("author@example.com");
+    expect(textsTo(4242)).toContain(`#${id} чекає понад 24 год`);
+
+    tg.length = 0;
+    await sweep(env, out);
+    expect(tg).toEqual([]);
+    expect(await status(id)).toMatchObject({ status: "review", email: "author@example.com" });
+  });
+
+  it("gets what came from Game Shelf too, and may publish it", async () => {
+    await env.DB.prepare(
+      "INSERT OR REPLACE INTO gameshelf_items (gs_id, revision, slug, title, status, item_json) VALUES (78, 1, 'g', 'G', 'queued', '{}')",
+    ).run();
+    const id = await reviewed({ gs_id: 78, revision: 1 });
+    await env.DB.prepare("UPDATE submissions SET notified_at = ? WHERE id = ?").bind(hoursAgo(25), id).run();
+    tg.length = 0;
+    await sweep(env, out);
+    expect(textsTo(BACKUP)).toContain("Джерело: Game Shelf #78");
+    await tap(`pub:${id}`, BACKUP);
+    expect((await status(id))?.status).toBe("published");
+  });
+
+  it("is tried again when Telegram did not deliver", async () => {
+    tgDown = String(BACKUP);
+    const id = await waited(25);
+    expect(textsTo(4242)).toBe("");
+    await tap(`pub:${id}`, BACKUP); // not handed over yet
+    expect((await status(id))?.status).toBe("review");
+
+    tgDown = null;
+    tg.length = 0;
+    await sweep(env, out);
+    expect(textsTo(BACKUP)).toContain(id);
+  });
+
+  it("is off without BACKUP_TG_ID, or when it is the moderator's own", async () => {
+    await waited(25, { ...env, BACKUP_TG_ID: undefined });
+    expect(tg).toEqual([]);
+    await sweep({ ...env, BACKUP_TG_ID: "4242" }, out);
+    expect(tg).toEqual([]);
+  });
+
+  it("cannot decide what was not handed over", async () => {
+    const id = await reviewed();
+    for (const data of [`pub:${id}`, `rej:${id}`, `rej:${id}:other`]) await tap(data, BACKUP);
+    expect((await status(id))?.status).toBe("review");
+    expect(tg.some((c) => c.method === "editMessageReplyMarkup")).toBe(false);
+  });
+
+  it("publishes; the moderator is told, and their old buttons go on a tap", async () => {
+    const id = await waited(25);
+    tg.length = 0;
+    await tap(`pub:${id}`, BACKUP);
+    expect((await status(id))?.status).toBe("published");
+    expect(textsTo(4242)).toMatch(new RegExp(`#${id} ✅ Опубліковано.*резервний модератор`, "s"));
+
+    tg.length = 0;
+    await tap(`rej:${id}`);
+    expect(tg.map((c) => c.method)).toEqual(["editMessageReplyMarkup", "answerCallbackQuery"]);
+    expect(tg[0].body).toMatchObject({ reply_markup: { inline_keyboard: [] } });
+    expect((await status(id))?.status).toBe("published");
+  });
+
+  it("rejects with a reason", async () => {
+    const id = await waited(25);
+    await tap(`rej:${id}`, BACKUP);
+    await tap(`rej:${id}:broken`, BACKUP);
+    expect((await status(id))?.status).toBe("rejected");
+  });
+
+  it("hears of the moderator's decision only on what was handed over", async () => {
+    const handed = await waited(25);
+    tg.length = 0;
+    await tap(`rej:${handed}:other`);
+    expect(textsTo(BACKUP)).toMatch(/Відхилено.*основний модератор/s);
+
+    const own = await reviewed();
+    tg.length = 0;
+    await tap(`rej:${own}:other`);
+    expect(sentTo(BACKUP)).toEqual([]);
   });
 });
 

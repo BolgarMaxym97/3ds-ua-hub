@@ -4,16 +4,20 @@
 //                   form says, the warnings, download links for trying it in Azahar, the archive's
 //                   folders and filelist.txt; buttons ✅ / ❌ under it.
 // notifyFailure   - one line, no buttons: a submission (or a Game Shelf import) did not pass.
-// POST /v1/tg/webhook - the buttons. Only with setWebhook's secret_token, and only ADMIN_TG_ID's.
+// notifyBackup    - the same message to the backup moderator (BACKUP_TG_ID), once the moderator
+//                   left a submission undecided for BACKUP_AFTER_HOURS; either may decide then.
+// POST /v1/tg/webhook - the buttons. Only with setWebhook's secret_token, and only ADMIN_TG_ID's, or
+//                   BACKUP_TG_ID's on a submission handed over.
 // GET  /v1/mod/<id>/<name>?e=&s= - a built file for the moderator, by a link that expires.
 
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
 import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
-import { declaredShots, keepsPictures, fail, json, type Report, type SubmissionRow } from "./submissions";
+import { declaredShots, keepsPictures, fail, isoIn, json, type Report, type SubmissionRow } from "./submissions";
 
 const LINK_DAYS = 7;
+const BACKUP_PER_RUN = 2; // each is a few messages with pictures
 const MOD_FILE = /^\/v1\/mod\/([0-9a-f]{16})\/([0-9A-F]{16}\.zip|filelist\.txt)$/;
 const REASON_LABELS: Record<RejectReason, string> = {
   piracy: "Піратство / чужий",
@@ -57,7 +61,29 @@ export async function notifyFailure(env: Env, out: Outbound, f: Failure): Promis
 
 export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRow, origin: string): Promise<boolean> {
   if (!env.TG_BOT_TOKEN || !env.ADMIN_TG_ID) return false;
-  const chat = env.ADMIN_TG_ID;
+  if (!(await sendReview(env, out, row, origin, env.ADMIN_TG_ID))) return false;
+  await env.DB.prepare("UPDATE submissions SET notified_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(row.id).run();
+  return true;
+}
+
+// The hourly Cron: what the moderator got BACKUP_AFTER_HOURS ago and has not decided. One that did
+// not reach the backup moderator is tried again in an hour.
+export async function notifyBackup(env: Env, out: Outbound, origin: string): Promise<void> {
+  const hours = Number(env.BACKUP_AFTER_HOURS);
+  if (!env.TG_BOT_TOKEN || !env.ADMIN_TG_ID || !env.BACKUP_TG_ID || env.BACKUP_TG_ID === env.ADMIN_TG_ID || !(hours > 0)) return;
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM submissions WHERE status = 'review' AND backup_notified_at IS NULL AND notified_at < ? ORDER BY notified_at LIMIT ?",
+  ).bind(isoIn(-hours * 60), BACKUP_PER_RUN).all<SubmissionRow>();
+  for (const row of results) {
+    // the author's email stays with the moderator
+    if (!(await sendReview(env, out, { ...row, email: null }, origin, env.BACKUP_TG_ID))) continue;
+    await env.DB.prepare("UPDATE submissions SET backup_notified_at = ? WHERE id = ?").bind(isoIn(0), row.id).run();
+    await out.telegram("sendMessage", { chat_id: env.ADMIN_TG_ID, text: `⏰ #${row.id} чекає понад ${hours} год: передано резервному модератору.` });
+  }
+}
+
+// Everything a decision needs, to one chat; false when the message with the buttons did not get there.
+async function sendReview(env: Env, out: Outbound, row: SubmissionRow, origin: string, chat: string): Promise<boolean> {
   const meta = JSON.parse(row.meta_json) as SubmissionMeta;
   const variants = JSON.parse(row.variants_json) as SubmissionVariant[];
   const report = JSON.parse(row.report_json ?? "{}") as Report;
@@ -83,7 +109,6 @@ export async function notifyModerator(env: Env, out: Outbound, row: SubmissionRo
     doc.append("document", new Blob([await list.arrayBuffer()], { type: "text/plain" }), `filelist-${row.id}.txt`);
     await out.telegram("sendDocument", doc);
   }
-  await env.DB.prepare("UPDATE submissions SET notified_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?").bind(row.id).run();
   return true;
 }
 
@@ -195,12 +220,23 @@ async function webhook(request: Request, env: Env, out: Outbound): Promise<Respo
   const update = (await request.json().catch(() => null)) as { callback_query?: CallbackQuery } | null;
   const query = update?.callback_query;
   // Anything else (messages, other people's taps) is answered 200 and ignored, so Telegram does not retry it.
-  if (!query?.data || !query.message || String(query.from.id) !== env.ADMIN_TG_ID) return new Response(null, { status: 200 });
+  const from = String(query?.from.id);
+  const backup = from !== env.ADMIN_TG_ID && from === env.BACKUP_TG_ID;
+  if (!query?.data || !query.message || (from !== env.ADMIN_TG_ID && !backup)) return new Response(null, { status: 200 });
 
   const match = /^(pub|rej|back):([0-9a-f]{16})(?::(\w+))?$/.exec(query.data);
   if (!match) return answer(out, query, "Невідома кнопка");
   const [, action, id, reason] = match;
   const where = { chat_id: query.message.chat.id, message_id: query.message.message_id };
+
+  const row = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first<SubmissionRow>();
+  // The backup moderator decides only what was handed over to them.
+  if (!row || (backup && !row.backup_notified_at)) return answer(out, query, "Заявку не знайдено");
+  if (row.status !== "review") {
+    // decided meanwhile, by the other moderator or by an earlier tap
+    await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: [] } });
+    return answer(out, query, `Заявка вже в статусі ${row.status}.`);
+  }
 
   if (action === "rej" && !reason) {
     await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: reasonButtons(id) } });
@@ -211,8 +247,6 @@ async function webhook(request: Request, env: Env, out: Outbound): Promise<Respo
     return answer(out, query, "");
   }
 
-  const row = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first<SubmissionRow>();
-  if (!row) return answer(out, query, "Заявку не знайдено");
   const origin = new URL(request.url).origin;
   const decision =
     action === "pub"
@@ -225,6 +259,8 @@ async function webhook(request: Request, env: Env, out: Outbound): Promise<Respo
   const result = action === "pub" ? `✅ Опубліковано: ${origin}/t/${decision.slug}` : `❌ Відхилено: ${REASON_LABELS[reason as RejectReason]}`;
   await out.telegram("editMessageReplyMarkup", { ...where, reply_markup: { inline_keyboard: [] } });
   await out.telegram("sendMessage", { chat_id: where.chat_id, text: `#${id} ${result}`, reply_parameters: { message_id: where.message_id } });
+  const other = backup ? env.ADMIN_TG_ID : row.backup_notified_at ? env.BACKUP_TG_ID : undefined;
+  if (other) await out.telegram("sendMessage", { chat_id: other, text: `#${id} ${result}\nРішення: ${backup ? "резервний" : "основний"} модератор.` });
   return answer(out, query, action === "pub" ? "Опубліковано" : "Відхилено");
 }
 

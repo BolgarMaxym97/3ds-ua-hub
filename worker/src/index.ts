@@ -2,6 +2,7 @@ import { cachedCatalog } from "./catalog";
 import { serveLatestCia } from "./download";
 import { MAX_BODY, parseEvent, type StatsEvent } from "./event";
 import { fallbackTarget, serveFallback } from "./fallback";
+import { handleFeed } from "./feed";
 import { handleFeedback, sweepFeedbackSends } from "./feedback";
 import { serveCatalogFile } from "./files";
 import { checkGameShelf, handleImport } from "./gameshelf";
@@ -24,6 +25,7 @@ import { checkLinks } from "./links";
 // GET|POST /v1/feedback - the feedback form: to the moderator's Telegram and the translation's owner - feedback.ts
 // POST /v1/tg/webhook, GET /v1/mod/<id>/<file> - moderation in Telegram - telegram.ts
 // /v1/import/gs/* - the GitHub Action importing a Game Shelf translation, signed - gameshelf.ts
+// GET|HEAD /feed/ (RSS), /api/v1/updates (JSON) - new translations and versions, for readers and bots - feed.ts
 // GET|HEAD /dl/3ds-ua-hub.cia - 302 to the app's CIA in the latest GitHub release - download.ts
 // GET|HEAD /, /t/*, /install, ... - the website's index.html with each page's title, description and text
 //          for search engines and link previews (old /3ds/* addresses: 301 to them); GET /robots.txt, /sitemap.xml - seo.ts
@@ -64,6 +66,10 @@ export default {
     }
     if (pathname.startsWith("/v1/tg/") || pathname.startsWith("/v1/mod/")) {
       const response = await handleTelegram(request, env, outbound(env));
+      if (response) return response;
+    }
+    if (pathname === "/feed" || pathname === "/feed/" || pathname.startsWith("/api/")) {
+      const response = await handleFeed(request, env);
       if (response) return response;
     }
     if (pathname === "/dl/3ds-ua-hub.cia") return only(request, ["GET", "HEAD"]) ?? serveLatestCia();

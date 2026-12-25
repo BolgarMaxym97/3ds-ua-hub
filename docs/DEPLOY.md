@@ -100,8 +100,21 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
    read -s T; curl -s "https://api.telegram.org/bot$T/setWebhook" -d url=https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/tg/webhook \
      -d secret_token="$W" -d 'allowed_updates=["callback_query"]'; unset T W
    ```
-   Бот пише лише `ADMIN_TG_ID` і слухає лише його кнопки. Якщо Telegram був недоступний, Cron
+   Бот пише `ADMIN_TG_ID` і слухає його кнопки. Якщо Telegram був недоступний, Cron
    надішле повідомлення ще раз протягом години.
+
+   **Резервний модератор** (необов'язково). Заявку, яку основний модератор не вирішив за
+   `vars.BACKUP_AFTER_HOURS` годин (24), щогодинний Cron надсилає другій людині з тими самими
+   кнопками, без пошти автора. Далі вирішує той, хто натисне перший, інший отримує повідомлення.
+   Ця людина має спершу натиснути **Start** у боті, інакше Telegram не дасть їй написати:
+   ```bash
+   npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0021_backup_moderator.sql ✅
+   npx wrangler secret put BACKUP_TG_ID                     # її ID від @userinfobot
+   npx wrangler deploy
+   ```
+   Вимкнути: `npx wrangler secret delete BACKUP_TG_ID`. Заявки з Game Shelf передаються так само,
+   як із сайту. Повідомлення без кнопок (помилки перевірок, прив'язка Game Shelf, форма
+   зворотного зв'язку) ідуть лише основному модератору.
 6. **Прибирання R2.** Cron щогодини видаляє файли заявок, на які не дочекались файлів чи
    перевірки. Правило lifecycle — запасний варіант, якщо Cron колись не спрацює:
    ```bash
@@ -135,6 +148,33 @@ curl -s -o /dev/null -w '%{http_code}\n' https://3ds-ua-hub.<акаунт>.worke
 ```
 
 Токени видаються вручну: `node scripts/partner-token.mjs "<назва>"` друкує токен і команду для D1.
+
+## MCP: заявки без сайту
+
+Агент автора надсилає заявку через `3ds-ua-hub-mcp` (docs/MCP.md): замість Turnstile — код з листа.
+Нових секретів не треба: коди хешуються `IP_SALT_KEY`, листи шле `BREVO_API_KEY`.
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0023_email_codes.sql ✅
+npx wrangler deploy
+```
+
+Після деплою опублікуйте пакет: docs/MCP.md, «Публікація в npm».
+
+## RSS і JSON про нові переклади
+
+`/feed/` і `/api/v1/updates` (docs/FEED.md) читають таблицю `catalog_events`. Її ведуть тригери на
+`translations`: публікація заявки, Game Shelf чи SQL вручну — подія з'являється сама, щойно
+змінилась `version` або `published`. Міграція заповнює її тим, що вже є в каталозі.
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0022_catalog_events.sql ✅
+npx wrangler deploy
+curl -s 'https://3ds-ua-hub.<акаунт>.workers.dev/api/v1/updates?limit=3' | python3 -m json.tool
+```
+
+Зайву подію (наприклад, помилково вписану версію) прибирають вручну:
+`DELETE FROM catalog_events WHERE id = <число з id події>`.
 
 ## Імпорт з Game Shelf
 

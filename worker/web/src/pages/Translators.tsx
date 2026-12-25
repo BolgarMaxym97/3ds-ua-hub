@@ -48,6 +48,19 @@ export function Translators() {
           </Link>
         </div>
       </section>
+
+      <section className="box">
+        <h2>Надіслати з ШІ-агента</h2>
+        <p>
+          MCP-сервер дає агенту змогу самому перевірити патч і надіслати заявку, без форми на сайті. Перед відправкою агент покаже підсумок, а вам на пошту
+          прийде код: без нього нічого не надішлеться.
+        </p>
+        <div className="box__actions">
+          <Link href="/mcp" className="button button--ghost">
+            Як підключити MCP
+          </Link>
+        </div>
+      </section>
     </main>
   );
 }

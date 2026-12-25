@@ -28,9 +28,18 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
           </p>
         </div>
         {catalog.status === "ready" && (
-          <p className="muted">
-            <strong className="strong">{items.length}</strong> {plural(items.length, "переклад", "переклади", "перекладів")} у каталозі
-          </p>
+          <div className="page-head__side">
+            <p className="muted">
+              <strong className="strong">{items.length}</strong> {plural(items.length, "переклад", "переклади", "перекладів")} у каталозі
+            </p>
+            <a href="/feed/" className="button button--ghost button--small rss" title="Стрічка нових перекладів і оновлень">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M2 2a10 10 0 0 1 10 10M2 6.5A5.5 5.5 0 0 1 7.5 12" />
+                <circle cx="3" cy="11" r="1" fill="currentColor" />
+              </svg>
+              RSS
+            </a>
+          </div>
         )}
       </div>
 

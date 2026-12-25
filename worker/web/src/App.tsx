@@ -3,6 +3,7 @@ import { ContactLinks, ContactModal, type ContactReason } from "./components/Con
 import { Header } from "./components/Header";
 import { Catalog } from "./pages/Catalog";
 import { Feedback } from "./pages/Feedback";
+import { Mcp } from "./pages/Mcp";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
 import { Translation } from "./pages/Translation";
 import { Install } from "./pages/Install";
@@ -19,6 +20,7 @@ const DEFAULT_TITLE = "Українські переклади ігор для N
 const TITLES: Record<string, string> = {
   "/install": "Як встановити 3DS UA Hub на Nintendo 3DS",
   "/translators": "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
+  "/mcp": "MCP для ШІ-агентів: надіслати переклад у 3DS UA Hub",
   "/upload": "Додати свій український переклад гри для Nintendo 3DS",
   "/my": "Мої заявки — 3DS UA Hub",
   "/support": "Підтримати проєкт — 3DS UA Hub",
@@ -62,6 +64,7 @@ export function App() {
             <a href={CONTACTS.sideQuest} target="_blank" rel="noreferrer">
               Telegram-канал Side Quest
             </a>
+            <a href="/feed/">RSS нових перекладів</a>
             <Link href="/support">Підтримати проєкт</Link>
           </div>
         </div>
@@ -81,6 +84,7 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   if (path === "/upload") return <Upload key={location.search} api={API} onContact={onContact} />;
   if (path === "/install") return <Install />;
   if (path === "/translators") return <Translators />;
+  if (path === "/mcp") return <Mcp />;
   if (path === "/support") return <Support />;
   // keyed by the query: a link from the error dialog or a translation's page starts a fresh form.
   if (path === "/feedback") return <Feedback key={location.search} api={API} />;

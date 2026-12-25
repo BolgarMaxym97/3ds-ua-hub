@@ -5,6 +5,7 @@ import { Link } from "../router";
 const SECTIONS = [
   { href: "/install", label: "Встановити Hub" },
   { href: "/translators", label: "Перекладачам" },
+  { href: "/mcp", label: "MCP" },
   { href: "/my", label: "Мої заявки" },
 ];
 
@@ -12,7 +13,7 @@ const SECTIONS = [
 const OTHERS = PLATFORMS.filter((p) => p.url !== "/");
 
 // One row on a computer: the logo, the other hubs, the sections, a feedback icon, «Додати переклад».
-// On a phone (styles.css, max-width 900px): the logo, «Додати переклад» and ☰, which opens the rest.
+// On a phone (styles.css, max-width 980px): the logo, «Додати переклад» and ☰, which opens the rest.
 export function Header({ path }: { path: string }) {
   const [open, setOpen] = useState(false);
 

@@ -100,6 +100,7 @@ describe("website pages for search engines", () => {
     expect(sitemap).toContain(`<loc>${ORIGIN}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/install</loc>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/support</loc>`);
+    expect(sitemap).toContain(`<loc>${ORIGIN}/mcp</loc>`);
     expect(sitemap).toContain(`<loc>${ORIGIN}/feedback</loc>`);
     expect(sitemap).not.toContain("hidden");
 

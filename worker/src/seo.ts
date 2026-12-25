@@ -38,7 +38,7 @@ interface Page {
 
 // The routes worker/web/src/App.tsx knows; wrangler.jsonc "run_worker_first" sends them here.
 // /3ds and /3ds/* are the addresses the site had before it moved to the root: kept for old links.
-const PAGES = new Set(["/", "/install", "/translators", "/upload", "/support", "/my", "/feedback"]);
+const PAGES = new Set(["/", "/install", "/translators", "/mcp", "/upload", "/support", "/my", "/feedback"]);
 
 export function isPage(pathname: string): boolean {
   return (
@@ -124,6 +124,7 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
     ["/", newest],
     ["/install", undefined],
     ["/translators", undefined],
+    ["/mcp", undefined],
     ["/upload", undefined],
     ["/support", undefined],
     ["/feedback", undefined],
@@ -166,6 +167,11 @@ function describe(path: string, list: Item[]): Page {
         "Інструменти для українізаторів ігор Nintendo 3DS: скіли для ШІ-агентів (Claude Code та інших) — витяг тексту, шрифти з і ї є ґ, текстури, пакування Luma-патча.",
         "Перекладачам",
         "Скіли для ШІ-агентів, які допомагають перекласти гру для Nintendo 3DS українською: від дампу гри до готового Luma-патча.");
+    case "/mcp":
+      return simple(path, `MCP для ШІ-агентів: надіслати переклад у ${SITE}`,
+        "Безкоштовний MCP-сервер 3DS UA Hub: Claude чи інший ШІ-агент сам перевірить Luma-патч з українським перекладом гри для Nintendo 3DS і надішле заявку в каталог.",
+        "MCP для ШІ-агентів",
+        "MCP-сервер працює на вашому комп'ютері. Агент перевіряє патч за правилами сайту й надсилає заявку, коли ви підтвердите її кодом з листа.");
     case "/upload":
       return simple(path, "Додати свій український переклад гри для Nintendo 3DS",
         "Завантажте свій Luma-патч з українським перекладом гри для Nintendo 3DS: автоматична перевірка архіву, після модерації переклад з'явиться в 3DS UA Hub.",
@@ -206,7 +212,7 @@ function catalogPage(list: Item[]): Page {
     index: true,
     body: `<main class="page"><h1>Українські переклади ігор для Nintendo 3DS</h1>
 <p>${esc(description)}</p>
-<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a></p>
+<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a></p>
 <ul>${rows.join("")}</ul></main>`,
     jsonLd: { "@context": "https://schema.org", "@type": "WebSite", name: SITE, inLanguage: "uk" },
   };
@@ -269,16 +275,16 @@ function plural(n: number): string {
   return "перекладів";
 }
 
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function clip(text: string, max: number): string {
+export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : cut.length)}…`;
 }
 
-function esc(text: string): string {
+export function esc(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
