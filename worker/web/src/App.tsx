@@ -66,6 +66,7 @@ export function App() {
             </a>
             <a href="/feed/">RSS нових перекладів</a>
             <Link href="/support">Підтримати проєкт</Link>
+            <a href="https://uagamehub.com/">UA Game Hub</a>
           </div>
         </div>
       </footer>

@@ -70,6 +70,9 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 - Віджет Turnstile має містити обидва домени: `uagamehub.com` (разом з піддоменами) і `workers.dev`-адресу.
 - У зоні `uagamehub.com` не вмикай Always Use HTTPS і Bot Fight Mode: другий блокує RSS-читалки, ботів і MCP.
 
+Головна `https://uagamehub.com` з посиланнями на обидва хаби — окремий маленький Worker у `landing/`:
+`cd worker && npx wrangler deploy -c ../landing/wrangler.jsonc`.
+
 ## Завантаження перекладів через сайт
 
 Сайт (`worker/web`) збирається під час `wrangler deploy` і роздається тим самим Worker.
