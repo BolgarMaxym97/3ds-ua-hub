@@ -3,6 +3,7 @@ import { ANY_REGION, formatDate, regionLabel, regionsOf, type CatalogItem } from
 import { addedAt, ALL, applyView, DEFAULT_VIEW, isFiltered, KINDS, READINESS, readView, SORTS, writeView, type CatalogView } from "../catalogView";
 import { Cover, GameIcon } from "../components/GameIcon";
 import type { ContactReason } from "../components/ContactModal";
+import { GAMES_PATH } from "../games";
 import { plural } from "../plural";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
@@ -38,7 +39,8 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
         <div>
           <h1>Українські переклади ігор для Nintendo 3DS</h1>
           <p className="lead">
-            Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub. <Link href="/install">Як встановити Hub →</Link>
+            Усе з цього списку встановлюється на консоль через застосунок 3DS UA Hub. <Link href="/install">Як встановити Hub →</Link>{" "}
+            <Link href={GAMES_PATH}>Що треба знати про переклади →</Link>
           </p>
         </div>
         {catalog.status === "ready" && (

@@ -146,6 +146,20 @@ describe("website pages for search engines", () => {
     }
   });
 
+  it("lists every game in the article, escaped, without the system's translation", async () => {
+    await env.DB.exec("INSERT INTO translations (slug, title, kind, version, pinned, published) VALUES ('3ds-ua', 'Українізатор', 'cia', '1.0.0', 1, 1)");
+    const html = await (await SELF.fetch(`${ORIGIN}/games-in-ukrainian`)).text();
+
+    expect(html).toContain("<title>Ігри на Nintendo 3DS українською: список і як встановити</title>");
+    expect(html).toContain('<td><a href="/t/kirby">Kirby &lt;Planet&gt; Robobot</a><div class="small muted">Side Quest</div></td><td>100%</td><td>EUR</td>');
+    expect(html).toContain("Зараз у каталозі 1 переклад.");
+    expect(html).not.toContain('<td><a href="/t/3ds-ua">');
+    expect(html).not.toContain("Hidden Game");
+    expect(html).not.toContain("{{games}}");
+    expect(html).toContain("Чи працює переклад з картриджем?");
+    expect(jsonLd(html)["@graph"][0]).toMatchObject({ "@type": "Article", url: `${SITE}/games-in-ukrainian` });
+  });
+
   it("keeps personal pages out of the index", async () => {
     const html = await (await SELF.fetch(`${ORIGIN}/my`)).text();
     expect(html).toContain('<meta name="robots" content="noindex">');
@@ -156,6 +170,7 @@ describe("website pages for search engines", () => {
     expect(sitemap).toContain(`<loc>${SITE}/</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${SITE}/t/kirby</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${SITE}/install</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/games-in-ukrainian</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${SITE}/support</loc>`);
     expect(sitemap).toContain(`<loc>${SITE}/mcp</loc>`);
     expect(sitemap).toContain(`<loc>${SITE}/feedback</loc>`);

@@ -6,6 +6,8 @@ import { Feedback } from "./pages/Feedback";
 import { Mcp } from "./pages/Mcp";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
 import { Translation } from "./pages/Translation";
+import { GAMES_PATH, GAMES_TITLE } from "./games";
+import { Games } from "./pages/Games";
 import { Install } from "./pages/Install";
 import { Support } from "./pages/Support";
 import { Translators } from "./pages/Translators";
@@ -19,6 +21,7 @@ const API = PLATFORMS.find((p) => p.id === "3ds")!.api!;
 const DEFAULT_TITLE = "Українські переклади ігор для Nintendo 3DS — 3DS UA Hub";
 const TITLES: Record<string, string> = {
   "/install": "Як встановити 3DS UA Hub на Nintendo 3DS",
+  [GAMES_PATH]: GAMES_TITLE,
   "/translators": "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
   "/mcp": "MCP для ШІ-агентів: надіслати переклад у 3DS UA Hub",
   "/upload": "Додати свій український переклад гри для Nintendo 3DS",
@@ -64,6 +67,7 @@ export function App() {
             <a href={CONTACTS.sideQuest} target="_blank" rel="noreferrer">
               Telegram-канал Side Quest
             </a>
+            <Link href={GAMES_PATH}>Ігри українською: список</Link>
             <a href="/feed/">RSS нових перекладів</a>
             <Link href="/support">Підтримати проєкт</Link>
             <a href="https://uagamehub.com/">UA Game Hub</a>
@@ -84,6 +88,7 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   // keyed by the query: "Додати переклад" from an update form starts a new one.
   if (path === "/upload") return <Upload key={location.search} api={API} onContact={onContact} />;
   if (path === "/install") return <Install />;
+  if (path === GAMES_PATH) return <Games api={API} />;
   if (path === "/translators") return <Translators />;
   if (path === "/mcp") return <Mcp />;
   if (path === "/support") return <Support />;

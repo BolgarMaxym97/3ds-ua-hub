@@ -369,3 +369,10 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .feedback .drop { min-height: 96px; }
 .footer__feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
 .footer__feedback p { margin: 0; }
+
+/* The article's list of games (pages/Games.tsx) */
+.games { width: 100%; border-collapse: collapse; color: var(--text-2); }
+.games th { text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); }
+.games th, .games td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.games th:last-child, .games td:last-child { padding-right: 0; }
+.games td:first-child { width: 70%; overflow-wrap: anywhere; }

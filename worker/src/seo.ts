@@ -7,6 +7,7 @@
 // /sitemap.xml lists the pages worth indexing. Both read the in-memory catalog (catalog.ts), so a
 // page view costs no D1 reads beyond what /v1/catalog already does.
 
+import { GAMES_PATH, GAMES_TITLE, gameRows } from "../web/src/games";
 import { others } from "../web/src/others";
 import { cachedCatalog } from "./catalog";
 
@@ -15,6 +16,8 @@ const SITE = "3DS UA Hub";
 interface Item {
   slug: string;
   title: string;
+  kind: "patch" | "cia";
+  pinned: boolean;
   version: string;
   updated: string;
   description: string | null;
@@ -43,7 +46,7 @@ interface Page {
 
 // The routes worker/web/src/App.tsx knows; wrangler.jsonc "run_worker_first" sends them here.
 // /3ds and /3ds/* are the addresses the site had before it moved to the root: kept for old links.
-const PAGES = new Set(["/", "/install", "/translators", "/mcp", "/upload", "/support", "/my", "/feedback"]);
+const PAGES = new Set(["/", "/install", GAMES_PATH, "/translators", "/mcp", "/upload", "/support", "/my", "/feedback"]);
 
 export function isPage(pathname: string): boolean {
   return (
@@ -66,7 +69,7 @@ function isMoved(url: URL, path: string, env: Env): boolean {
 }
 
 // A page of instructions in full, as the build rendered it (web/prerender.ts); null for the others.
-const PRERENDERED = new Set(["/install", "/translators", "/mcp"]);
+const PRERENDERED = new Set(["/install", GAMES_PATH, "/translators", "/mcp"]);
 
 async function prerendered(path: string, env: Env): Promise<string | null> {
   if (!PRERENDERED.has(path)) return null;
@@ -95,7 +98,7 @@ export async function servePage(request: Request, env: Env): Promise<Response> {
     return shell; // D1 down: the plain SPA still loads and shows its own error
   }
   const page = describe(url.pathname, list);
-  const body = (await prerendered(url.pathname, env)) ?? page.body;
+  const body = (await prerendered(url.pathname, env))?.replace("{{games}}", () => gamesTable(list)) ?? page.body;
   // Not the request's own address: the site also answers over plain http (the app needs it), and
   // that copy must name the https one as canonical.
   const origin = env.SITE_URL;
@@ -157,6 +160,7 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
   const urls: [string, string | undefined][] = [
     ["/", newest],
     ["/install", undefined],
+    [GAMES_PATH, newest],
     ["/translators", undefined],
     ["/mcp", undefined],
     ["/upload", undefined],
@@ -196,6 +200,8 @@ function describe(path: string, list: Item[]): Page {
         "Покрокова інструкція: встановлення застосунку 3DS UA Hub на Nintendo 3DS через Universal-Updater, QR-код у FBI або вручну з SD-картки, відповіді на часті питання.",
         "Як встановити 3DS UA Hub",
         "Знайдіть «3DS UA Hub» в Universal-Updater і встановіть файл .cia. Або відкрийте FBI → Remote Install → Scan QR Code і наведіть камеру консолі на QR-код на цій сторінці. Потрібна Luma3DS.");
+    case GAMES_PATH:
+      return gamesPage(list);
     case "/translators":
       return simple(path, "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
         "Інструменти для українізаторів ігор Nintendo 3DS: скіли для ШІ-агентів (Claude Code та інших) — витяг тексту, шрифти з і ї є ґ, текстури, пакування Luma-патча.",
@@ -246,11 +252,50 @@ function catalogPage(list: Item[]): Page {
     index: true,
     body: `<main class="page"><h1>Українські переклади ігор для Nintendo 3DS</h1>
 <p>${esc(description)}</p>
-<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a></p>
+<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="${GAMES_PATH}">Ігри українською: список і поради</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a></p>
 <ul>${rows.join("")}</ul></main>`,
     // Google takes the site's name in search results from here; url is required
     jsonLd: (origin) => ({ "@context": "https://schema.org", "@type": "WebSite", name: SITE, url: `${origin}/`, inLanguage: "uk" }),
   };
+}
+
+// The article's text comes from the build (web/src/pages/Games.tsx), the list from the catalog.
+function gamesPage(list: Item[]): Page {
+  const description = `Повний список українізаторів ігор для Nintendo 3DS: ${gameRows(list).length} ${plural(gameRows(list).length)}, автори, регіони. Що потрібно для встановлення і відповіді на часті питання.`;
+  return {
+    ...simple(GAMES_PATH, GAMES_TITLE, description, GAMES_TITLE, ""),
+    jsonLd: (origin) => ({
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Article",
+          headline: GAMES_TITLE,
+          description,
+          url: origin + GAMES_PATH,
+          image: origin + OG_IMAGE,
+          inLanguage: "uk",
+          datePublished: "2026-12-26",
+          dateModified: ["2026-12-26", ...list.map((i) => i.updated.slice(0, 10))].sort().at(-1),
+          author: { "@type": "Person", name: "Max Bolhar", url: "https://github.com/BolgarMaxym97" },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Українські переклади", item: `${origin}/` },
+            { "@type": "ListItem", position: 2, name: "Ігри українською", item: origin + GAMES_PATH },
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+// As GamesTable in web/src/pages/Games.tsx.
+function gamesTable(list: Item[]): string {
+  const rows = gameRows(list);
+  return `<p>Зараз у каталозі ${rows.length} ${plural(rows.length)}. Натисніть на назву, щоб побачити опис, скріншоти й зміни.</p>
+<table class="games"><thead><tr><th scope="col">Гра</th><th scope="col">Текст</th><th scope="col">Регіон</th></tr></thead>
+<tbody>${rows.map((r) => `<tr><td><a href="/t/${esc(r.slug)}">${esc(r.title)}</a>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td><td>${r.text}</td><td>${esc(r.regions)}</td></tr>`).join("\n")}</tbody></table>`;
 }
 
 function translationPage(item: Item, more: Item[]): Page {
