@@ -191,6 +191,33 @@ describe("GET /feed/", () => {
     }
   });
 
+  it("names the title ID of every variant that can be installed", async () => {
+    await add("mario");
+    await add("bare");
+    const variant = (region: string, tid: string, broken: string | null = null) =>
+      run(
+        `INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256, file_url, link_broken_at) VALUES ('mario', ?, ?, ?, 100, ?, ?, ?)`,
+        region, tid, `mario/cia/1.0.0/${region}.cia`, SHA("e"), `https://example.com/${region}.cia`, broken,
+      );
+    await variant("USA", "0004000000054000");
+    await variant("EUR", "0004000000053F00");
+    await variant("JPN", "0004000000054100", "2026-12-01T00:00:00Z");
+
+    const text = await (await get("/feed/")).text();
+    expect(text.match(/<hub:titleId.*?<\/hub:titleId>/g)).toEqual([
+      '<hub:titleId region="EUR">0004000000053F00</hub:titleId>',
+      '<hub:titleId region="USA">0004000000054000</hub:titleId>',
+    ]);
+    expect(text).toContain("0004000000053F00 (EUR)&lt;br&gt;0004000000054000 (USA)");
+    expect(text.match(/Title ID:/g)).toHaveLength(1); // none for the one without variants
+
+    const { items } = await updates();
+    expect(items.find((e) => e.game.slug === "mario")!.game).toMatchObject({
+      title_ids: [{ region: "EUR", title_id: "0004000000053F00" }, { region: "USA", title_id: "0004000000054000" }],
+    });
+    expect(items.find((e) => e.game.slug === "bare")!.game).toMatchObject({ title_ids: [] });
+  });
+
   it("filters by type and stays valid when empty", async () => {
     await add("mario");
     const text = await (await get("/feed/?type=update")).text();

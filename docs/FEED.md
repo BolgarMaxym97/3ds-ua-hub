@@ -20,8 +20,9 @@
 лише оновлення.
 
 У `<item>`: `title`, `link` (сторінка перекладу), `guid` (той самий, що `id` у JSON), `pubDate`,
-`category` (3DS), `description` (готовий текст без HTML), `content:encoded` (HTML з обкладинкою і
-списком змін), `enclosure` і `media:content` (обкладинка, якщо є).
+`category` (3DS), `hub:titleId` (Title ID гри, по одному на кожен варіант перекладу; атрибут `region` — його регіон;
+простір імен `https://3ds.uagamehub.com/ns/feed`), `description` (готовий текст без HTML), `content:encoded` (HTML з обкладинкою,
+списком змін і Title ID), `enclosure` і `media:content` (обкладинка, якщо є).
 
 ## GET /api/v1/updates
 
@@ -49,7 +50,8 @@
         "platform": { "slug": "3ds", "name": "Nintendo 3DS", "short": "3DS" },
         "description": "…",
         "url": "https://3ds.uagamehub.com/t/super-mario-3d-land",
-        "cover": "https://3ds.uagamehub.com/v1/f/super-mario-3d-land/web.jpg"
+        "cover": "https://3ds.uagamehub.com/v1/f/super-mario-3d-land/web.jpg",
+        "title_ids": [{ "region": "EUR", "title_id": "0004000000053F00" }]
       },
       "translation": { "by": "Side Quest", "authors_url": null, "progress_text": 100, "progress_gfx": 90 },
       "release": { "version": "1.1.0", "changelog_text": "Виправлено титри" }
@@ -63,7 +65,7 @@
 }
 ```
 
-Поля без значення приходять як `null`. Жанрів, року й студій, як у Game Shelf, тут немає.
+Поля без значення приходять як `null`, а `game.title_ids` без варіантів — як `[]`. Жанрів, року й студій, як у Game Shelf, тут немає.
 
 Типовий цикл бота:
 

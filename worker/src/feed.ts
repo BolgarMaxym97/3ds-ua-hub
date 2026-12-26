@@ -34,6 +34,7 @@ interface Row {
   textures_pct: number | null;
   banner_sha256: string | null;
   web_image_type: string | null;
+  title_ids: string; // JSON: [{ region, title_id }]
 }
 
 interface Query {
@@ -135,7 +136,9 @@ async function read(env: Env, q: Query): Promise<{ events: Row[]; more: boolean 
   const { results } = await env.DB.prepare(
     `SELECT e.id, e.type, e.version AS event_version, e.changelog AS event_changelog, e.at,
             t.slug, t.title, t.version, t.description, t.changelog, t.authors, t.authors_url, t.text_pct, t.textures_pct,
-            t.banner_sha256, t.web_image_type
+            t.banner_sha256, t.web_image_type,
+            (SELECT json_group_array(json_object('region', v.region, 'title_id', v.title_id) ORDER BY v.region, v.title_id)
+             FROM variants v WHERE v.slug = t.slug AND v.link_broken_at IS NULL) AS title_ids
      FROM catalog_events e JOIN translations t ON t.slug = e.slug
      WHERE t.published = 1
        AND (NOT EXISTS (SELECT 1 FROM variants v WHERE v.slug = t.slug)
@@ -167,6 +170,7 @@ function eventOf(site: string, row: Row) {
       description: row.description,
       url,
       cover: row.web_image_type ? `${site}/v1/f/${row.slug}/web.${row.web_image_type}` : row.banner_sha256 ? `${site}/v1/f/${row.slug}/banner.png` : null,
+      title_ids: JSON.parse(row.title_ids) as { region: string; title_id: string }[],
     },
     translation: { by: row.authors, authors_url: row.authors_url, progress_text: row.text_pct, progress_gfx: row.textures_pct },
     release: { version: row.event_version, changelog_text: changelog },
@@ -201,11 +205,13 @@ function rssOf(site: string, rows: Row[]): string {
   const items = rows.map((row) => {
     const e = eventOf(site, row);
     const cover = e.game.cover;
+    const titleIds = e.game.title_ids;
     const type = cover?.endsWith(".jpg") ? "image/jpeg" : "image/png";
     const html = [
       cover ? `<p><img src="${esc(cover)}" alt=""></p>` : "",
       `<p>${esc(e.summary)}</p>`,
       e.release.changelog_text ? `<p><b>Що нового у v${esc(e.release.version)}:</b><br>${esc(e.release.changelog_text).replace(/\n/g, "<br>")}</p>` : "",
+      titleIds.length ? `<p><b>Title ID:</b><br>${titleIds.map((v) => `${esc(v.title_id)} (${esc(v.region)})`).join("<br>")}</p>` : "",
       `<p><a href="${esc(e.url)}">Сторінка перекладу</a></p>`,
     ].join("");
     return [
@@ -215,6 +221,7 @@ function rssOf(site: string, rows: Row[]): string {
       `<guid isPermaLink="false">${xml(e.id)}</guid>`,
       `<pubDate>${new Date(e.date).toUTCString()}</pubDate>`,
       "<category>3DS</category>",
+      ...titleIds.map((v) => `<hub:titleId region="${xml(v.region)}">${xml(v.title_id)}</hub:titleId>`),
       `<description>${xml(e.summary)}</description>`,
       `<content:encoded>${xml(html)}</content:encoded>`,
       // the size of the picture is not kept: 0, as RSS advises when it is unknown
@@ -225,7 +232,7 @@ function rssOf(site: string, rows: Row[]): string {
   // the newest event's date, not today's: the same events give the same bytes, and so the same ETag
   const built = rows[0] ? `<lastBuildDate>${new Date(rows[0].at).toUTCString()}</lastBuildDate>` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:media="http://search.yahoo.com/mrss/" xmlns:hub="https://3ds.uagamehub.com/ns/feed">
 <channel>
 <title>3DS UA Hub — українські переклади ігор для Nintendo 3DS</title>
 <link>${xml(site)}/</link>
