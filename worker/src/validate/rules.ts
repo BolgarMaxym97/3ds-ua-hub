@@ -3,7 +3,7 @@
 // check that cannot be skipped) and in the GitHub Action (before it looks inside the files).
 //
 // What the app needs (docs/FILLING.md): the contents of luma/titles/<TID>/ - romfs/, code.ips,
-// locale.txt, any folder code.ips reads (ua/, ...). The upload must carry the luma/titles/<TID>/
+// locale.txt, any folder or file code.ips reads (ua/, ua.bin, ...). The upload must carry the luma/titles/<TID>/
 // prefix, since that is where the TID comes from; the Hub zips are cut from it (one per TID).
 // Name rules follow app/source/core/unzip.c safe_name() and the 200-byte limit of record.h.
 
@@ -59,6 +59,9 @@ const EXTRA_FOLDER = /^[A-Za-z0-9_-]{1,32}$/;
 // the system (metroid-samus-returns-3ds-ua grows the code section with it).
 const EXHEADER = "exheader.bin";
 const ROOT_FILES = new Set(["code.ips", "locale.txt", "check.txt", EXHEADER]);
+// Any other file at the root: only one that code.ips opens itself (Fantasy Life: ua.bin). The names
+// alone cannot tell, so with a code.ips it passes here and checkContent looks for its path there.
+const EXTRA_FILE = /^[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9]{1,8}$/;
 const FORBIDDEN_ROOT: Record<string, string> = {
   "code.bin": "code.bin — це весь виконуваний код гри. Публікувати його не можна; використовуйте code.ips.",
   "exefs": "Тека exefs/ не підтримується. Зміни коду — тільки через code.ips.",
@@ -166,6 +169,11 @@ export function checkStructure(entries: ZipEntry[]): StructureReport {
     if (!top.has("romfs") && !top.has("code.ips")) {
       error("EMPTY_PATCH", `У ${title.tid} немає ні romfs/, ні code.ips: Luma нічого не застосує.`);
     }
+    if (!top.has("code.ips")) {
+      for (const { path } of title.files) {
+        if (isExtraRootFile(path)) issues.push({ level: "error", ...unknownFile(path) });
+      }
+    }
     if (top.has(EXHEADER)) {
       warning("HAS_EXHEADER", `${title.tid}: exheader.bin змінює параметри гри (пам'ять, права). Модератор перевірить.`);
     }
@@ -174,14 +182,18 @@ export function checkStructure(entries: ZipEntry[]): StructureReport {
   return { issues, titles: [...titles.values()], ignored, entryCount: entries.length, unpackedSize };
 }
 
+export const isExtraRootFile = (path: string) => !path.includes("/") && !ROOT_FILES.has(path);
+
+export function unknownFile(path: string): Omit<Issue, "level"> {
+  return { code: "UNKNOWN_FILE", message: `«${path}»: у корені патча дозволені тільки code.ips, locale.txt, теки (romfs/ та теки, які читає code.ips) і файли, шлях до яких є в code.ips.` };
+}
+
 function checkTitlePath(path: string, entry: ZipEntry): Omit<Issue, "level"> | null {
   const [top, ...rest] = path.split("/");
   const lower = top.toLowerCase();
   if (lower in FORBIDDEN_ROOT) return { code: "FORBIDDEN_FILE", message: FORBIDDEN_ROOT[lower] };
   if (rest.length === 0) {
-    if (!ROOT_FILES.has(top)) {
-      return { code: "UNKNOWN_FILE", message: `«${path}»: у корені патча дозволені тільки code.ips, locale.txt і теки (romfs/ та теки, які читає code.ips).` };
-    }
+    if (!ROOT_FILES.has(top) && !EXTRA_FILE.test(top)) return unknownFile(path);
     if (top === "code.ips" && entry.size > LIMITS.codeIps) return { code: "CODE_IPS_TOO_LARGE", message: "code.ips більший за 1 МБ." };
   } else if (top !== "romfs" && !EXTRA_FOLDER.test(top)) {
     return { code: "BAD_FOLDER", message: `Тека «${top}»: назва має складатися з латинських літер, цифр, «-» або «_» (до 32 символів).` };

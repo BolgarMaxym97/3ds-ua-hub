@@ -3,7 +3,7 @@
 // fit its 10 ms of CPU on the free plan.
 
 import { inflateSync } from "fflate";
-import type { Issue, StructureReport } from "./rules";
+import { isExtraRootFile, unknownFile, type Issue, type StructureReport } from "./rules";
 import { dataOffset, type ZipEntry } from "./zip";
 
 export interface ContentReport {
@@ -25,6 +25,7 @@ export function checkContent(archive: Uint8Array, report: StructureReport): Cont
   let romfsSize = 0;
 
   for (const title of report.titles) {
+    let codeIps: Uint8Array | null = null;
     for (const file of title.files) {
       let bytes: Uint8Array;
       try {
@@ -38,6 +39,7 @@ export function checkContent(archive: Uint8Array, report: StructureReport): Cont
         issues.push({ level: "error", code: "FORBIDDEN_FORMAT", message: `«${file.entry.name}» — це ${format}. Ігри, програми й прошивки в патчі заборонені.` });
       }
       if (file.path === "code.ips") {
+        codeIps = bytes;
         const ips = checkIps(bytes);
         if (typeof ips === "string") issues.push({ level: "error", code: "BAD_IPS", message: `code.ips у ${title.tid}: ${ips}.` });
         else ipsRecords += ips;
@@ -46,6 +48,12 @@ export function checkContent(archive: Uint8Array, report: StructureReport): Cont
       } else if (file.path.startsWith("romfs/")) {
         romfsFiles++;
         romfsSize += bytes.byteLength;
+      }
+    }
+    if (codeIps) {
+      const code = pathText(codeIps);
+      for (const { path } of title.files) {
+        if (isExtraRootFile(path) && !code.includes(`/${title.tid}/${path}`.toLowerCase())) issues.push({ level: "error", ...unknownFile(path) });
       }
     }
     if (title.files.some((f) => f.path === "code.ips")) {
@@ -57,6 +65,10 @@ export function checkContent(archive: Uint8Array, report: StructureReport): Cont
   }
   return { issues, ipsRecords, romfsFiles, romfsSize };
 }
+
+// The bytes as text to look for a path in: ASCII or UTF-16 (its zero bytes dropped), in lower case
+// as the SD card (FAT) does not tell cases apart.
+const pathText = (bytes: Uint8Array) => new TextDecoder("latin1").decode(bytes).replaceAll("\0", "").toLowerCase();
 
 const LOCALE = /^(?:JPN|USA|EUR|AUS|CHN|KOR|TWN) (?:JP|EN|FR|DE|IT|ES|ZH|KO|NL|PT|RU|TW)$/;
 

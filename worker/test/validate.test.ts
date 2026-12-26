@@ -9,6 +9,9 @@ const T = `luma/titles/${TID}`;
 const bytes = (text: string) => new TextEncoder().encode(text);
 const IPS = new Uint8Array([...bytes("PATCH"), 0x00, 0x10, 0x00, 0x00, 0x02, 0xaa, 0xbb, ...bytes("EOF")]);
 
+// code.ips with one record that writes `data` into the game's code.
+const ipsWith = (data: Uint8Array) => new Uint8Array([...bytes("PATCH"), 0x00, 0x10, 0x00, data.length >> 8, data.length & 0xff, ...data, ...bytes("EOF")]);
+
 function zip(files: Zippable): Uint8Array {
   return zipSync(files, { level: 6 });
 }
@@ -92,7 +95,8 @@ describe("structure", () => {
     ["patch files without a TID folder", { "romfs/a.bin": bytes("x"), "code.ips": IPS }, "NO_TID_FOLDER"],
     ["the same inside a release folder", { "release/romfs/a.bin": bytes("x") }, "NO_TID_FOLDER"],
     ["files beside the TID folder", { [`${T}/code.ips`]: IPS, "tools/patcher.py": bytes("x") }, "OUTSIDE_TITLES"],
-    ["unknown root file", { [`${T}/patch.bin`]: bytes("x"), [`${T}/code.ips`]: IPS }, "UNKNOWN_FILE"],
+    ["a root file with no code.ips to read it", { [`${T}/ua.bin`]: bytes("x"), [`${T}/romfs/a.bin`]: bytes("x") }, "UNKNOWN_FILE"],
+    ["a root file with an odd name", { [`${T}/my patch.bin`]: bytes("x"), [`${T}/code.ips`]: IPS }, "UNKNOWN_FILE"],
     ["folder with a space", { [`${T}/my folder/a.bin`]: bytes("x"), [`${T}/code.ips`]: IPS }, "BAD_FOLDER"],
     ["neither romfs nor code.ips", { [`${T}/ua/a.bin`]: bytes("x") }, "EMPTY_PATCH"],
     ["names that clash on FAT", { [`${T}/romfs/A.bin`]: bytes("x"), [`${T}/romfs/a.bin`]: bytes("y") }, "DUPLICATE"],
@@ -156,6 +160,23 @@ describe("content", () => {
     ncch.set(bytes("NCCH"), 0x100);
     const { archive, structure } = report({ [`${T}/romfs/data.bin`]: ncch });
     expect(checkContent(archive, structure).issues.map((i) => i.code)).toContain("FORBIDDEN_FORMAT");
+  });
+
+  // Fantasy Life (Game Shelf #361): code.ips opens /luma/titles/<TID>/ua.bin itself.
+  it.each([
+    ["ASCII", (path: string) => bytes(path)],
+    ["UTF-16", (path: string) => new Uint8Array([...bytes(path)].flatMap((b) => [b, 0]))],
+  ])("takes a root file that code.ips reads by an %s path", (_, encode) => {
+    const { archive, structure, errors } = report({ [`${T}/code.ips`]: ipsWith(encode(`/luma/titles/${TID}/ua.bin`)), [`${T}/ua.bin`]: bytes("texts") });
+    expect(errors).toEqual([]);
+    expect(checkContent(archive, structure).issues.filter((i) => i.level === "error")).toEqual([]);
+  });
+
+  it("refuses a root file that code.ips does not read", () => {
+    const { archive, structure } = report({ [`${T}/code.ips`]: ipsWith(bytes(`/luma/titles/${TID}/ua.bin`)), [`${T}/patch.bin`]: bytes("x") });
+    const unknown = checkContent(archive, structure).issues.filter((i) => i.code === "UNKNOWN_FILE");
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0].message).toContain("patch.bin");
   });
 
   it("refuses a broken code.ips and a wrong locale.txt", () => {

@@ -60,6 +60,7 @@ zip -qrXD ~/hub-upload/usa.zip .
   - `romfs/...` — замінені файли гри;
   - `code.ips` — патч коду, якщо є;
   - інша тека з файлами, якщо `code.ips` сам підміняє файли гри (Zelda ALBW: `ua/`, без LayeredFS-підвисань на Old 3DS);
+  - інший файл у корені, якщо його читає `code.ips` (Fantasy Life: `ua.bin`);
   - `locale.txt` — якщо є;
   - `check.txt` — необов'язково, див. «Для ручного вибору гри».
 
