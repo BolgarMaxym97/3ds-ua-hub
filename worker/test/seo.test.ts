@@ -1,6 +1,7 @@
-import { SELF } from "cloudflare:test";
+import { createExecutionContext, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
+import worker from "../src/index";
 
 const ORIGIN = "https://hub.example";
 const SITE = env.SITE_URL; // the address search engines are given, whatever address the request came to
@@ -42,6 +43,29 @@ describe("website pages for search engines", () => {
       expect(response.status, from).toBe(301);
       expect(response.headers.get("Location"), from).toBe(`${ORIGIN}${to}`);
     }
+  });
+
+  it("sends pages, and nothing else, from the workers.dev address to the site's own", async () => {
+    const OLD = "https://3ds-ua-hub.example.workers.dev";
+    const get = (url: string, status: string) =>
+      worker.fetch(new Request<unknown, IncomingRequestCfProperties>(url), { ...env, MOVED_STATUS: status } as unknown as Env, createExecutionContext());
+
+    for (const [from, to] of [["/", "/"], ["/t/kirby", "/t/kirby"], ["/3ds/t/kirby/", "/t/kirby"], ["/upload?update=kirby", "/upload?update=kirby"]]) {
+      for (const status of ["301", "302"]) {
+        const response = await get(OLD + from, status);
+        expect(response.status, from).toBe(Number(status));
+        expect(response.headers.get("Location"), from).toBe(SITE + to);
+      }
+      expect((await get(SITE + to, "301")).status, to).toBe(200); // no loop
+    }
+    expect((await get(`${OLD}/t/kirby`, "")).status).toBe(200); // switched off
+    // the cookie with a visitor's submissions belongs to the address they were made at
+    for (const path of ["/my", "/submission/0123456789abcdef?t=secret"]) expect((await get(OLD + path, "301")).status, path).toBe(200);
+    // the app, FBI, MCP, readers, bots and partners
+    for (const path of ["/v1/health", "/v1/catalog", "/v1/upload/status", "/feed/", "/api/v1/updates", "/robots.txt", "/sitemap.xml"]) {
+      for (const origin of [OLD, OLD.replace("https:", "http:"), SITE]) expect((await get(origin + path, "301")).status, origin + path).toBe(200);
+    }
+    expect((await get(`${OLD}/v1/partner/catalog`, "301")).status).toBe(401);
   });
 
   it("drops a trailing slash", async () => {

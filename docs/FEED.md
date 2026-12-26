@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Базова адреса | `https://3ds-ua-hub.bolgar-maxym.workers.dev` |
+| Базова адреса | `https://3ds.uagamehub.com` (попередня, `https://3ds-ua-hub.bolgar-maxym.workers.dev`, працює далі) |
 | Методи | `GET`, `HEAD` (і `OPTIONS` для CORS) |
 | CORS | `Access-Control-Allow-Origin: *` |
 | Дати | ISO 8601 в UTC: `2026-12-24T18:00:00Z` |
@@ -42,14 +42,14 @@
       "date": "2026-12-24T18:00:00Z",
       "title": "Оновлення перекладу: Super Mario 3D Land (3DS) — v1.1.0",
       "summary": "Оновлення перекладу: Super Mario 3D Land (3DS) — v1.1.0. Виправлено титри. Від Side Quest.",
-      "url": "https://3ds-ua-hub.bolgar-maxym.workers.dev/t/super-mario-3d-land",
+      "url": "https://3ds.uagamehub.com/t/super-mario-3d-land",
       "game": {
         "slug": "super-mario-3d-land",
         "title": "Super Mario 3D Land",
         "platform": { "slug": "3ds", "name": "Nintendo 3DS", "short": "3DS" },
         "description": "…",
-        "url": "https://3ds-ua-hub.bolgar-maxym.workers.dev/t/super-mario-3d-land",
-        "cover": "https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/f/super-mario-3d-land/web.jpg"
+        "url": "https://3ds.uagamehub.com/t/super-mario-3d-land",
+        "cover": "https://3ds.uagamehub.com/v1/f/super-mario-3d-land/web.jpg"
       },
       "translation": { "by": "Side Quest", "authors_url": null, "progress_text": 100, "progress_gfx": 90 },
       "release": { "version": "1.1.0", "changelog_text": "Виправлено титри" }

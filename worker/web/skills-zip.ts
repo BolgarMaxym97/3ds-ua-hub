@@ -27,7 +27,7 @@ Claude Code: скопіюйте теку ukrainian-3ds-game-translation у ~/.cl
 Інші агенти: додайте SKILL.md і файли з references/ як інструкції до проєкту
 (AGENTS.md, rules тощо) або просто вставте їх у контекст.
 
-Готовий переклад додавайте в каталог: https://3ds-ua-hub.bolgar-maxym.workers.dev/upload
+Готовий переклад додавайте в каталог: https://3ds.uagamehub.com/upload
 або просто з агента, через MCP-сервер:
 ${MCP_COMMAND}
 `;

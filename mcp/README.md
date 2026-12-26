@@ -1,7 +1,7 @@
 # 3ds-ua-hub-mcp
 
 MCP-сервер для авторів українських перекладів ігор Nintendo 3DS: ваш ШІ-агент сам перевіряє патч і
-надсилає його в каталог [3DS UA Hub](https://3ds-ua-hub.bolgar-maxym.workers.dev). Без форми на сайті.
+надсилає його в каталог [3DS UA Hub](https://3ds.uagamehub.com). Без форми на сайті.
 
 Потрібен Node.js 20 або новіший.
 
@@ -10,7 +10,7 @@ MCP-сервер для авторів українських перекладі
 Claude Code:
 
 ```bash
-claude mcp add 3ds-ua-hub -- node -e "fetch('https://3ds-ua-hub.bolgar-maxym.workers.dev/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"
+claude mcp add 3ds-ua-hub -- node -e "fetch('https://3ds.uagamehub.com/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"
 ```
 
 Claude Desktop та інші клієнти:
@@ -20,7 +20,7 @@ Claude Desktop та інші клієнти:
   "mcpServers": {
     "3ds-ua-hub": {
       "command": "node",
-      "args": ["-e", "fetch('https://3ds-ua-hub.bolgar-maxym.workers.dev/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"]
+      "args": ["-e", "fetch('https://3ds.uagamehub.com/downloads/3ds-ua-hub-mcp.js').then(r=>r.text()).then(eval)"]
     }
   }
 }

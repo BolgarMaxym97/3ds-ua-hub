@@ -109,7 +109,7 @@ describe("feedback form", () => {
 
   it("writes to the translation's owner, Reply-To the sender, screenshots attached", async () => {
     expect((await send({ kind: "translation", slug: SLUG, text: TEXT, email: "me@example.com" }, [JPEG(), JPEG()])).status).toBe(204);
-    expect(messages()[0]).toContain(`<a href="${BASE}/t/${SLUG}">Kozak &lt;3</a>`);
+    expect(messages()[0]).toContain(`<a href="${env.SITE_URL}/t/${SLUG}">Kozak &lt;3</a>`);
     expect(messages()[0]).toContain("Автору надіслано лист");
     expect(mails).toHaveLength(1);
     expect(mails[0].to).toBe(OWNER);

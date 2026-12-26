@@ -247,7 +247,7 @@ async function webhook(request: Request, env: Env, out: Outbound): Promise<Respo
     return answer(out, query, "");
   }
 
-  const origin = new URL(request.url).origin;
+  const origin = env.SITE_URL;
   const decision =
     action === "pub"
       ? await publishSubmission(env, out, row, origin)

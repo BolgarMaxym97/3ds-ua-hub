@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { crc32 } from "../../worker/src/validate/content";
 import { Hub } from "../src/hub";
 import { createServer } from "../src/server";
-import { Store } from "../src/store";
+import { HUB, Store } from "../src/store";
 
 const TID = "0004000000053F00";
 const ID = "0123456789abcdef";
@@ -97,6 +97,21 @@ beforeEach(async () => {
 afterEach(async () => {
   await client.close();
   await rm(dir, { recursive: true });
+});
+
+describe("the store after the hub's move to its own domain", () => {
+  it("keeps the submissions made at the old address", async () => {
+    const store = new Store(join(dir, "moved"));
+    const old = "https://3ds-ua-hub.bolgar-maxym.workers.dev";
+    const entry = { id: "0123456789abcdef", token: "t", slug: "s", title: "T", version: "1", created: "", form: "f", uploaded: [], sent: false };
+    await store.save({ ...entry, hub: old });
+    expect(await store.list(HUB)).toHaveLength(1);
+    expect(await store.list("https://hub.example")).toHaveLength(0);
+
+    await store.save({ ...entry, hub: HUB, sent: true }); // the same submission, not a second one
+    expect(await store.list(HUB)).toMatchObject([{ hub: HUB, sent: true }]);
+    expect(await store.list(old)).toHaveLength(1);
+  });
 });
 
 describe("find_translation", () => {

@@ -17,6 +17,9 @@ const STATUS: Record<SubmissionView["status"], { label: string; stage: number; t
   expired: { label: "Скасовано", stage: 4, tone: "bad" },
 };
 
+// Submissions sent before the site moved: their cookie belongs to that address, which still answers.
+const OLD_SITE = "https://3ds-ua-hub.bolgar-maxym.workers.dev";
+
 // /my: every submission the cookie lists.
 export function MySubmissions({ api, onContact }: { api: string; onContact: (reason: ContactReason) => void }) {
   const [items, setItems] = useState<SubmissionView[] | null>(null);
@@ -46,6 +49,11 @@ export function MySubmissions({ api, onContact }: { api: string; onContact: (rea
         </div>
       )}
       {items?.map((s) => <SubmissionCard key={s.id} item={s} />)}
+      {location.origin !== OLD_SITE && (
+        <p className="small muted">
+          Надсилали заявку до переїзду сайту на нову адресу? Вона <a href={`${OLD_SITE}/my`}>на попередній</a>.
+        </p>
+      )}
       <p className="small muted">Не бачите заявку або щось незрозуміло? Напишіть мені:</p>
       <ContactLinks />
     </main>

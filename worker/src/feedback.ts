@@ -75,7 +75,7 @@ export async function handleFeedback(request: Request, env: Env, out: Outbound):
   const target = feedback.slug ? await translationOf(env.DB, feedback.slug) : null;
   if (feedback.slug && !target) return fail(400, "NO_TRANSLATION", "Такого перекладу в каталозі немає.");
 
-  const origin = new URL(request.url).origin;
+  const origin = env.SITE_URL;
   const letter = target ? await letterAllowed(env.DB, target) : null;
   if (!(await notify(env, out, feedback, target, letter, origin))) {
     return fail(502, "SEND_FAILED", "Не вдалося надіслати заявку. Спробуйте пізніше або напишіть мені напряму.");

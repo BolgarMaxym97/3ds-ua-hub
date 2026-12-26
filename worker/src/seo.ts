@@ -53,11 +53,19 @@ function isLegacy(pathname: string): boolean {
   return pathname === "/3ds" || pathname.startsWith("/3ds/");
 }
 
+// The site moved from workers.dev to SITE_URL. Only its pages: the API, files, feeds and downloads
+// never come here and answer at both addresses. A visitor's submissions stay where they were made:
+// the cookie that opens them belongs to that address.
+function isMoved(url: URL, path: string, env: Env): boolean {
+  return Boolean(env.MOVED_STATUS) && url.hostname.endsWith(".workers.dev") && path !== "/my" && !path.startsWith("/submission/");
+}
+
 export async function servePage(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   // One address per page: an old /3ds address and a trailing slash move to the canonical one.
   const path = isLegacy(url.pathname) ? url.pathname.slice(4) || "/" : url.pathname;
   const to = path.replace(/\/+$/, "") || "/";
+  if (isMoved(url, to, env)) return Response.redirect(`${env.SITE_URL}${to}${url.search}`, Number(env.MOVED_STATUS));
   if (to !== url.pathname) return Response.redirect(`${url.origin}${to}${url.search}`, 301);
 
   const shell = await env.ASSETS.fetch(new Request(`${url.origin}/`));
@@ -101,7 +109,7 @@ export async function servePage(request: Request, env: Env): Promise<Response> {
 }
 
 // Served here rather than as a file: the Sitemap line must be a full address, and the site's comes
-// from SITE_URL (workers.dev now, maybe a domain later).
+// from SITE_URL, not from the request.
 // Allowed under /v1/: what the pages load as they open. Googlebot runs the SPA, which replaces the
 // HTML above, and a forbidden request leaves "Не вдалося завантажити каталог" as the page's text.
 export function robots(request: Request, env: Env): Response {

@@ -5,7 +5,12 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-01",
 	// The app talks to the workers.dev address over plain HTTP; it is built into the CIA.
+	// Never turn it off: installed apps, the FBI QR code, MCP, feeds and partners keep using it.
 	"workers_dev": true,
+	// The website's own address (docs/DEPLOY.md). Same Worker, same data.
+	"routes": [
+		{ "pattern": "3ds.uagamehub.com", "custom_domain": true }
+	],
 	// One address only: no per-version preview URLs.
 	"preview_urls": false,
 	// Off on purpose: Workers Logs would keep each request's metadata, client IP included,
@@ -44,8 +49,12 @@
 		"EMAIL_FROM": "bolgar.maxym@gmail.com",
 		// Where the GitHub Action that checks submissions lives (.github/workflows/validate-submission.yml).
 		"GITHUB_REPO": "BolgarMaxym97/3ds-ua-hub",
-		// The public address, for links the hourly Cron puts in messages (no request to take it from).
-		"SITE_URL": "https://3ds-ua-hub.bolgar-maxym.workers.dev",
+		// The public address: canonical, sitemap, feeds, and the links in letters and messages. Not taken
+		// from the request: Telegram, GitHub Actions and the app come to the workers.dev address.
+		"SITE_URL": "https://3ds.uagamehub.com",
+		// Pages opened at the workers.dev address go to SITE_URL with this status: "302", then "301"
+		// once it proved right (browsers remember a 301). "" - they open there as before. src/seo.ts
+		"MOVED_STATUS": "",
 		// Files all partners together may take through /v1/partner/f/ in one UTC day (src/partner.ts);
 		// each partner has its own, smaller limit in the partners table.
 		"PARTNER_DAILY_DOWNLOADS": "5000",

@@ -418,7 +418,7 @@ async function finalize(request: Request, env: Env, ctx: ExecutionContext, out: 
   }
 
   if (row.email) {
-    const link = `${new URL(request.url).origin}/submission/${id}?t=${token}`;
+    const link = `${env.SITE_URL}/submission/${id}?t=${token}`;
     ctx.waitUntil(out.sendEmail(row.email, `Заявку #${id} прийнято — UA HUB`, acceptedLetter(id, link)));
   }
   return json({ status: "validating" });

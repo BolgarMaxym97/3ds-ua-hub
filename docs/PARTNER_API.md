@@ -23,13 +23,14 @@ Authorization: Bearer uahp_…
 | `GET /v1/partner/catalog` | Каталог (JSON, формат нижче). Підтримує `ETag` / `If-None-Match`. |
 | `GET` або `HEAD /v1/partner/f/<key>` | Файл: zip-архів патча, іконку, банер, обкладинку чи скріншот. Підтримує `Range`. |
 
-Адреса сервера: `https://3ds-ua-hub.bolgar-maxym.workers.dev`.
+Адреса сервера: `https://3ds.uagamehub.com`. Попередня, `https://3ds-ua-hub.bolgar-maxym.workers.dev`,
+працює далі так само: з тими самими токенами й без редиректів.
 
 ```bash
 H="Authorization: Bearer $HUB_TOKEN"
 # каталог; збережіть ETag і надсилайте його наступного разу
-curl -s -D headers.txt -H "$H" https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/partner/catalog -o catalog.json
-curl -s -H "$H" -H 'If-None-Match: "p1-…"' https://3ds-ua-hub.bolgar-maxym.workers.dev/v1/partner/catalog   # 304, якщо нічого не змінилося
+curl -s -D headers.txt -H "$H" https://3ds.uagamehub.com/v1/partner/catalog -o catalog.json
+curl -s -H "$H" -H 'If-None-Match: "p1-…"' https://3ds.uagamehub.com/v1/partner/catalog   # 304, якщо нічого не змінилося
 # архів: беріть url з каталогу
 curl -s -H "$H" -o eur.zip "<variants[].url>" && shasum -a 256 eur.zip
 ```
@@ -55,7 +56,7 @@ curl -s -H "$H" -o eur.zip "<variants[].url>" && shasum -a 256 eur.zip
       "text": 100,
       "textures": 80,
       "installs": 42,
-      "page": "https://3ds-ua-hub.bolgar-maxym.workers.dev/t/kirby",
+      "page": "https://3ds.uagamehub.com/t/kirby",
       "icon":   { "url": "…/v1/partner/f/kirby/icon.png",   "sha256": "…" },
       "banner": { "url": "…/v1/partner/f/kirby/banner.png", "sha256": "…" },
       "image":  { "url": "…/v1/partner/f/kirby/web.jpg",    "sha256": "…" },

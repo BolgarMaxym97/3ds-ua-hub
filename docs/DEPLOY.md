@@ -57,6 +57,19 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 Адреса `http://3ds-ua-hub.<акаунт>.workers.dev` іде в застосунок (`HUB_URL` в
 `app/source/paths.h`). Змінити її потім можна лише новою версією застосунку.
 
+## Домен 3ds.uagamehub.com
+
+Сайт живе на `https://3ds.uagamehub.com` (`routes` і `vars.SITE_URL` у `wrangler.jsonc`; DNS і
+сертифікат створює `wrangler deploy`). Адреса `workers.dev` — той самий Worker, і вона **має працювати
+завжди**: на неї ходять застосунок (http), QR-код FBI, вебхук Telegram, `HUB_URL` GitHub Actions і всі,
+хто підключив MCP, RSS чи API до переїзду. Не вимикай `workers_dev` і не перейменовуй Worker.
+
+- `vars.MOVED_STATUS`: `""` — сторінки відкриваються на обох адресах; `"302"` або `"301"` — сторінки
+  зі старої адреси ведуть на нову. `/my` і `/submission/*` лишаються: їхні cookie прив'язані до адреси.
+  API, файли, RSS і завантаження не редиректяться ніколи (`worker/src/seo.ts`).
+- Віджет Turnstile має містити обидва домени: `uagamehub.com` (разом з піддоменами) і `workers.dev`-адресу.
+- У зоні `uagamehub.com` не вмикай Always Use HTTPS і Bot Fight Mode: другий блокує RSS-читалки, ботів і MCP.
+
 ## Завантаження перекладів через сайт
 
 Сайт (`worker/web`) збирається під час `wrangler deploy` і роздається тим самим Worker.
