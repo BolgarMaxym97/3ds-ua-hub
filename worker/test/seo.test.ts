@@ -95,7 +95,7 @@ describe("website pages for search engines", () => {
   it("describes a translation, escaping what its author wrote", async () => {
     const html = await (await SELF.fetch(`${ORIGIN}/t/kirby`)).text();
 
-    expect(html).toContain("<title>Kirby &lt;Planet&gt; Robobot українською — переклад для Nintendo 3DS | 3DS UA Hub</title>");
+    expect(html).toContain("<title>Kirby &lt;Planet&gt; Robobot українською — переклад для 3DS</title>");
     expect(html).toContain('content="Український переклад Kirby &lt;Planet&gt; Robobot для Nintendo 3DS. Перекладено «все» &amp; навіть меню."');
     expect(html).toContain(`<meta property="og:image" content="${SITE}/v1/f/kirby/web.jpg">`);
     expect(html).toContain("<h1>Kirby &lt;Planet&gt; Robobot — український переклад</h1>");
@@ -135,6 +135,15 @@ describe("website pages for search engines", () => {
     const html = await response.text();
     expect(html).toContain("<title>Повідомити про проблему — 3DS UA Hub</title>");
     expect(html).toContain(`<link rel="canonical" href="${SITE}/feedback">`);
+  });
+
+  it("gives the pages of instructions their whole text, without the email address", async () => {
+    for (const [path, text] of [["/install", "Scan QR Code"], ["/translators", "ukrainian-3ds-game-translation"], ["/mcp", "submission_status"]]) {
+      const html = await (await SELF.fetch(`${ORIGIN}${path}`)).text();
+      expect(html, path).toContain(text);
+      expect(html.match(/<h1/g), path).toHaveLength(1);
+      expect(html, path).not.toContain("mailto:");
+    }
   });
 
   it("keeps personal pages out of the index", async () => {

@@ -8,6 +8,7 @@ import { serveCatalogFile } from "./files";
 import { checkGameShelf, handleImport } from "./gameshelf";
 import { outbound } from "./outbound";
 import { handlePartner, sweepPartnerUsage } from "./partner";
+import { announceChanges } from "./indexnow";
 import { isPage, robots, servePage, sitemap } from "./seo";
 import { handleOwners } from "./owner";
 import { handleSubmissions, sweep } from "./submissions";
@@ -81,13 +82,14 @@ export default {
 
   // Hourly (wrangler.jsonc "triggers"): drops submissions whose time ran out, measures R2,
   // forgets partners' usage older than 90 days, imports new translations from Game Shelf, tries
-  // the CIA links not tried for a day, forgets the feedback letters' counts of days gone by.
+  // the CIA links not tried for a day, forgets the feedback letters' counts of days gone by, tells Bing what changed.
   async scheduled(_controller, env): Promise<void> {
     await sweep(env, outbound(env));
     await sweepFeedbackSends(env.DB);
     await sweepPartnerUsage(env.DB);
     await checkGameShelf(env, outbound(env));
     await checkLinks(env, outbound(env));
+    await announceChanges(env);
   },
 } satisfies ExportedHandler<Env>;
 

@@ -65,6 +65,19 @@ function isMoved(url: URL, path: string, env: Env): boolean {
   return Boolean(env.MOVED_STATUS) && url.hostname.endsWith(".workers.dev") && path !== "/my" && !path.startsWith("/submission/");
 }
 
+// A page of instructions in full, as the build rendered it (web/prerender.ts); null for the others.
+const PRERENDERED = new Set(["/install", "/translators", "/mcp"]);
+
+async function prerendered(path: string, env: Env): Promise<string | null> {
+  if (!PRERENDERED.has(path)) return null;
+  try {
+    const response = await env.ASSETS.fetch(new Request(`${env.SITE_URL}/prerendered.json`));
+    return ((await response.json()) as Record<string, string>)[path] ?? null;
+  } catch {
+    return null; // the short text describe() gives
+  }
+}
+
 export async function servePage(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   // One address per page: an old /3ds address and a trailing slash move to the canonical one.
@@ -82,6 +95,7 @@ export async function servePage(request: Request, env: Env): Promise<Response> {
     return shell; // D1 down: the plain SPA still loads and shows its own error
   }
   const page = describe(url.pathname, list);
+  const body = (await prerendered(url.pathname, env)) ?? page.body;
   // Not the request's own address: the site also answers over plain http (the app needs it), and
   // that copy must name the https one as canonical.
   const origin = env.SITE_URL;
@@ -105,7 +119,7 @@ export async function servePage(request: Request, env: Env): Promise<Response> {
     .on("title", { element: (e) => void e.setInnerContent(page.title) })
     .on('meta[name="description"]', { element: (e) => void e.setAttribute("content", page.description) })
     .on("head", { element: (e) => void e.append(head, { html: true }) })
-    .on("#root", { element: (e) => void e.setInnerContent(page.body, { html: true }) })
+    .on("#root", { element: (e) => void e.setInnerContent(body, { html: true }) })
     .transform(shell);
 
   return new Response(request.method === "HEAD" ? null : rewritten.body, {
@@ -240,7 +254,7 @@ function catalogPage(list: Item[]): Page {
 }
 
 function translationPage(item: Item, more: Item[]): Page {
-  const title = `${item.title} українською — переклад для Nintendo 3DS | ${SITE}`;
+  const title = `${item.title} українською — переклад для 3DS`;
   const regions = [...new Set(item.variants.map((v) => v.region))].join(", ");
   const facts = [
     `Версія ${item.version}`,

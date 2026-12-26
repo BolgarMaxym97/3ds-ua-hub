@@ -52,6 +52,9 @@
 		// The public address: canonical, sitemap, feeds, and the links in letters and messages. Not taken
 		// from the request: Telegram, GitHub Actions and the app come to the workers.dev address.
 		"SITE_URL": "https://3ds.uagamehub.com",
+		// IndexNow (src/indexnow.ts). Not a secret: web/public/c17d45a5360861123f37c7b971947b4a.txt shows it to everyone,
+		// which proves the site is ours. Changing it means renaming that file.
+		"INDEXNOW_KEY": "c17d45a5360861123f37c7b971947b4a",
 		// Pages opened at the workers.dev address go to SITE_URL with this status: "302", then "301"
 		// once it proved right (browsers remember a 301). "" - they open there as before. src/seo.ts
 		"MOVED_STATUS": "301",
