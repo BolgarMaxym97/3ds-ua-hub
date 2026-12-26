@@ -28,7 +28,7 @@
       main { flex: 1; padding-top: 56px; padding-bottom: 64px; }
       h1 { margin: 0 0 12px; font-size: clamp(28px, 5vw, 42px); line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
       .lead { margin: 0 0 36px; max-width: 620px; color: #9aa1ad; font-size: 18px; }
-      .hubs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+      .hubs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
       .hub { display: flex; flex-direction: column; gap: 12px; padding: 24px; border: 1px solid #2a2e37; border-radius: 12px; background: #1d2027; }
       .hub h2 { margin: 0; font-size: 22px; }
       .hub p { margin: 0; color: #c9cdd5; }
@@ -36,9 +36,7 @@
       .hub li a { display: inline-flex; align-items: center; min-height: 44px; }
       .button { padding: 0 18px; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 600; }
       .button:hover { background: #1d4ed8; color: #fff; }
-      .tool { margin-top: 40px; padding-top: 28px; border-top: 1px solid #2a2e37; }
-      .tool h2 { margin: 0 0 6px; font-size: 18px; }
-      .tool p { margin: 0; max-width: 620px; color: #c9cdd5; }
+      .wide { grid-column: 1 / -1; }
       footer { padding-top: 20px; padding-bottom: 28px; color: #9aa1ad; font-size: 14px; }
     </style>
   </head>
@@ -69,11 +67,15 @@
             <li><a href="https://psvita.uagamehub.com/install">Як встановити</a></li>
           </ul>
         </section>
+        <section class="hub wide">
+          <h2>3DS Recorder</h2>
+          <p>Запис обох екранів Nintendo 3DS зі звуком: ігри, меню HOME і програми. Без карти захоплення. Потрібна Luma3DS.</p>
+          <ul>
+            <li><a class="button" href="https://recorder.uagamehub.com/uk/">Запис екрана 3DS</a></li>
+            <li><a href="https://recorder.uagamehub.com/uk/#install">Як встановити</a></li>
+          </ul>
+        </section>
       </div>
-      <section class="tool">
-        <h2>3DS Recorder</h2>
-        <p>Запис обох екранів Nintendo 3DS зі звуком: ігри, HOME Menu і програми. <a href="https://recorder.uagamehub.com/uk/">Подивитися 3DS Recorder</a></p>
-      </section>
     </main>
     <footer>© Max Bolhar · <a href="https://3ds.uagamehub.com/support">Підтримати проєкт</a></footer>
   </body>
