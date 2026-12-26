@@ -23,6 +23,10 @@ async function seed() {
   ]);
 }
 
+function jsonLd(html: string) {
+  return JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html)![1]);
+}
+
 describe("website pages for search engines", () => {
   beforeEach(async () => {
     await env.DB.exec("DELETE FROM screenshots; DELETE FROM variants; DELETE FROM translations; DELETE FROM events;");
@@ -96,6 +100,25 @@ describe("website pages for search engines", () => {
     expect(html).toContain(`<meta property="og:image" content="${SITE}/v1/f/kirby/web.jpg">`);
     expect(html).toContain("<h1>Kirby &lt;Planet&gt; Robobot — український переклад</h1>");
     expect(html).toContain("регіони: EUR");
+  });
+
+  it("links a translation to the others and names it in structured data", async () => {
+    await env.DB.exec("INSERT INTO translations (slug, title, kind, version, published) VALUES ('zelda', 'Zelda', 'patch', '1.0.0', 1)");
+    const html = await (await SELF.fetch(`${ORIGIN}/t/kirby`)).text();
+
+    expect(html).toContain('<li><a href="/t/zelda">Zelda</a></li>');
+    expect(html).not.toContain('<li><a href="/t/kirby">');
+    expect(html).not.toContain("Hidden Game");
+    const [work, crumbs] = jsonLd(html)["@graph"];
+    expect(work).toMatchObject({ "@type": "CreativeWork", url: `${SITE}/t/kirby`, about: { name: "Kirby <Planet> Robobot" } });
+    expect(crumbs.itemListElement).toHaveLength(2);
+  });
+
+  it("gives the front page the site's name with its address, and a picture for link previews", async () => {
+    const html = await (await SELF.fetch(`${ORIGIN}/`)).text();
+
+    expect(jsonLd(html)).toMatchObject({ "@type": "WebSite", name: "3DS UA Hub", url: `${SITE}/` });
+    expect(html).toContain(`<meta property="og:image" content="${SITE}/og.jpg">`);
   });
 
   it("answers 404 with noindex for an unknown or unpublished translation", async () => {

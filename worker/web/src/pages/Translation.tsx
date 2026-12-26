@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { fileUrl, formatDate, regionLabel, type CatalogItem } from "../api";
 import { Cover, GameIcon } from "../components/GameIcon";
 import { Lightbox } from "../components/Lightbox";
+import { others } from "../others";
 import { Link } from "../router";
 import { useCatalog } from "../useCatalog";
 import { Progress } from "./Catalog";
@@ -81,7 +82,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
                 {item.screenshots.map((s, i) => (
                   <figure key={s.key}>
                     <button type="button" className="shots__open" aria-label={`Збільшити скріншот ${i + 1}`} onClick={() => setShot(i)}>
-                      <img src={fileUrl(api, s)} width={400} height={480} alt={s.caption ?? ""} loading="lazy" />
+                      <img src={fileUrl(api, s)} width={400} height={480} alt={s.caption ?? `${item.title} українською, скріншот ${i + 1}`} loading="lazy" />
                     </button>
                     {s.caption && <figcaption className="small muted">{s.caption}</figcaption>}
                   </figure>
@@ -97,6 +98,20 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
               )}
             </section>
           )}
+
+          <section>
+            <h2>Інші переклади для Nintendo 3DS</h2>
+            <ul className="others">
+              {others(catalog.items, slug).map((other) => (
+                <li key={other.slug}>
+                  <Link href={`/t/${other.slug}`}>
+                    <GameIcon api={api} item={other} />
+                    {other.title}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
         </section>
 
         <aside className="detail__side">
