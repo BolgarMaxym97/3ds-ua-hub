@@ -1,0 +1,18 @@
+{
+	"$schema": "../worker/node_modules/wrangler/config-schema.json",
+	// uagamehub.com: one static page that leads to the hubs (docs/DEPLOY.md).
+	"name": "uagamehub",
+	"main": "index.js",
+	"compatibility_date": "2026-10-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [
+		{ "pattern": "uagamehub.com", "custom_domain": true },
+		{ "pattern": "www.uagamehub.com", "custom_domain": true }
+	],
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"run_worker_first": true
+	}
+}
