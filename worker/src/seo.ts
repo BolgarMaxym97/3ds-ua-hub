@@ -46,7 +46,7 @@ interface Page {
 
 // The routes worker/web/src/App.tsx knows; wrangler.jsonc "run_worker_first" sends them here.
 // /3ds and /3ds/* are the addresses the site had before it moved to the root: kept for old links.
-const PAGES = new Set(["/", "/install", GAMES_PATH, "/translators", "/mcp", "/upload", "/support", "/my", "/feedback"]);
+const PAGES = new Set(["/", "/install", GAMES_PATH, "/translators", "/mcp", "/api-docs", "/upload", "/support", "/my", "/feedback"]);
 
 export function isPage(pathname: string): boolean {
   return (
@@ -69,7 +69,7 @@ function isMoved(url: URL, path: string, env: Env): boolean {
 }
 
 // A page of instructions in full, as the build rendered it (web/prerender.ts); null for the others.
-const PRERENDERED = new Set(["/install", GAMES_PATH, "/translators", "/mcp"]);
+const PRERENDERED = new Set(["/install", GAMES_PATH, "/translators", "/mcp", "/api-docs"]);
 
 async function prerendered(path: string, env: Env): Promise<string | null> {
   if (!PRERENDERED.has(path)) return null;
@@ -163,6 +163,7 @@ export async function sitemap(request: Request, env: Env): Promise<Response> {
     [GAMES_PATH, newest],
     ["/translators", undefined],
     ["/mcp", undefined],
+    ["/api-docs", undefined],
     ["/upload", undefined],
     ["/support", undefined],
     ["/feedback", undefined],
@@ -212,6 +213,11 @@ function describe(path: string, list: Item[]): Page {
         "Безкоштовний MCP-сервер 3DS UA Hub: Claude чи інший ШІ-агент сам перевірить Luma-патч з українським перекладом гри для Nintendo 3DS і надішле заявку в каталог.",
         "MCP для ШІ-агентів",
         "MCP-сервер працює на вашому комп'ютері. Агент перевіряє патч за правилами сайту й надсилає заявку, коли ви підтвердите її кодом з листа.");
+    case "/api-docs":
+      return simple(path, "API для сайтів і ботів: українські переклади ігор для Nintendo 3DS",
+        "RSS і JSON з новими перекладами без токена, каталог з архівами за токеном. Як отримати токен, правила й ліміти.",
+        "API для сайтів і ботів",
+        "Нові переклади віддають /feed/ (RSS) і /api/v1/updates (JSON) без токена. Каталог з архівами доступний за токеном: щоб його отримати, напишіть автору сайту.");
     case "/upload":
       return simple(path, "Додати свій український переклад гри для Nintendo 3DS",
         "Завантажте свій Luma-патч з українським перекладом гри для Nintendo 3DS: автоматична перевірка архіву, після модерації переклад з'явиться в 3DS UA Hub.",
@@ -252,7 +258,7 @@ function catalogPage(list: Item[]): Page {
     index: true,
     body: `<main class="page"><h1>Українські переклади ігор для Nintendo 3DS</h1>
 <p>${esc(description)}</p>
-<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="${GAMES_PATH}">Ігри українською: список і поради</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a></p>
+<p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="${GAMES_PATH}">Ігри українською: список і поради</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a> · <a href="/api-docs">API</a></p>
 <ul>${rows.join("")}</ul></main>`,
     // Google takes the site's name in search results from here; url is required
     jsonLd: (origin) => ({ "@context": "https://schema.org", "@type": "WebSite", name: SITE, url: `${origin}/`, inLanguage: "uk" }),

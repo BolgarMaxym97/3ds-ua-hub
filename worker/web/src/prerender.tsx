@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GAMES_PATH } from "./games";
 import { GamesArticle } from "./pages/Games";
+import { ApiDocs } from "./pages/ApiDocs";
 import { Install } from "./pages/Install";
 import { Mcp } from "./pages/Mcp";
 import { Translators } from "./pages/Translators";
@@ -13,6 +14,7 @@ const PAGES: Record<string, ReactElement> = {
   "/install": <Install />,
   "/translators": <Translators />,
   "/mcp": <Mcp />,
+  "/api-docs": <ApiDocs />,
   // the Worker puts the list there: the catalog changes between builds
   [GAMES_PATH]: <GamesArticle list="{{games}}" />,
 };

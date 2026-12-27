@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Snippet } from "../components/Snippet";
 import { MCP_COMMAND, MCP_CONFIG } from "../mcp";
 import { Link } from "../router";
 
@@ -69,22 +69,5 @@ export function Mcp() {
         <Link href="/upload">додайте переклад через сайт</Link>.
       </p>
     </main>
-  );
-}
-
-function Snippet({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () =>
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    });
-  return (
-    <div className="snippet">
-      <pre className="mono small">{text}</pre>
-      <button type="button" className="button button--ghost button--small" onClick={copy}>
-        {copied ? "Скопійовано" : "Копіювати"}
-      </button>
-    </div>
   );
 }

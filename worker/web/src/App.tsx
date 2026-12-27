@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ContactLinks, ContactModal, type ContactReason } from "./components/ContactModal";
 import { Header } from "./components/Header";
 import { Catalog } from "./pages/Catalog";
+import { ApiDocs } from "./pages/ApiDocs";
 import { Feedback } from "./pages/Feedback";
 import { Mcp } from "./pages/Mcp";
 import { MySubmissions, SubmissionPage } from "./pages/MySubmissions";
@@ -24,6 +25,7 @@ const TITLES: Record<string, string> = {
   [GAMES_PATH]: GAMES_TITLE,
   "/translators": "Як зробити український переклад гри для Nintendo 3DS — для перекладачів",
   "/mcp": "MCP для ШІ-агентів: надіслати переклад у 3DS UA Hub",
+  "/api-docs": "API для сайтів і ботів: українські переклади ігор для Nintendo 3DS",
   "/upload": "Додати свій український переклад гри для Nintendo 3DS",
   "/my": "Мої заявки — 3DS UA Hub",
   "/support": "Підтримати проєкт — 3DS UA Hub",
@@ -69,6 +71,7 @@ export function App() {
             </a>
             <Link href={GAMES_PATH}>Ігри українською: список</Link>
             <a href="/feed/">RSS нових перекладів</a>
+            <Link href="/api-docs">API</Link>
             <Link href="/support">Підтримати проєкт</Link>
             <a href="https://uagamehub.com/">UA Game Hub</a>
           </div>
@@ -91,6 +94,7 @@ function Page({ path, onContact }: { path: string; onContact: (reason: ContactRe
   if (path === GAMES_PATH) return <Games api={API} />;
   if (path === "/translators") return <Translators />;
   if (path === "/mcp") return <Mcp />;
+  if (path === "/api-docs") return <ApiDocs />;
   if (path === "/support") return <Support />;
   // keyed by the query: a link from the error dialog or a translation's page starts a fresh form.
   if (path === "/feedback") return <Feedback key={location.search} api={API} />;

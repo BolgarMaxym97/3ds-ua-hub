@@ -138,7 +138,7 @@ describe("website pages for search engines", () => {
   });
 
   it("gives the pages of instructions their whole text, without the email address", async () => {
-    for (const [path, text] of [["/install", "Scan QR Code"], ["/translators", "ukrainian-3ds-game-translation"], ["/mcp", "submission_status"]]) {
+    for (const [path, text] of [["/install", "Scan QR Code"], ["/translators", "ukrainian-3ds-game-translation"], ["/mcp", "submission_status"], ["/api-docs", "Як отримати токен"]]) {
       const html = await (await SELF.fetch(`${ORIGIN}${path}`)).text();
       expect(html, path).toContain(text);
       expect(html.match(/<h1/g), path).toHaveLength(1);
@@ -173,6 +173,7 @@ describe("website pages for search engines", () => {
     expect(sitemap).toContain(`<loc>${SITE}/games-in-ukrainian</loc><lastmod>2026-11-05</lastmod>`);
     expect(sitemap).toContain(`<loc>${SITE}/support</loc>`);
     expect(sitemap).toContain(`<loc>${SITE}/mcp</loc>`);
+    expect(sitemap).toContain(`<loc>${SITE}/api-docs</loc>`);
     expect(sitemap).toContain(`<loc>${SITE}/feedback</loc>`);
     expect(sitemap).not.toContain("hidden");
 
