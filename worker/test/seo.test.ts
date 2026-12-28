@@ -83,7 +83,7 @@ describe("website pages for search engines", () => {
     expect(response.status).toBe(200);
     const html = await response.text();
 
-    expect(html).toContain("<title>Українські переклади ігор для Nintendo 3DS — 3DS UA Hub</title>");
+    expect(html).toContain("<title>Українізатори ігор для Nintendo 3DS — українські переклади | 3DS UA Hub</title>");
     expect(html).toContain(`<link rel="canonical" href="${SITE}/">`);
     expect(html).toContain('href="/t/kirby">Kirby &lt;Planet&gt; Robobot</a>');
     expect(html).not.toContain("Hidden Game");
@@ -150,7 +150,7 @@ describe("website pages for search engines", () => {
     await env.DB.exec("INSERT INTO translations (slug, title, kind, version, pinned, published) VALUES ('3ds-ua', 'Українізатор', 'cia', '1.0.0', 1, 1)");
     const html = await (await SELF.fetch(`${ORIGIN}/games-in-ukrainian`)).text();
 
-    expect(html).toContain("<title>Ігри на Nintendo 3DS українською: список і як встановити</title>");
+    expect(html).toContain("<title>Українізатори для Nintendo 3DS: список ігор українською і як встановити</title>");
     expect(html).toContain('<td><a href="/t/kirby">Kirby &lt;Planet&gt; Robobot</a><div class="small muted">Side Quest</div></td><td>100%</td><td>EUR</td>');
     expect(html).toContain("Зараз у каталозі 1 переклад.");
     expect(html).not.toContain('<td><a href="/t/3ds-ua">');

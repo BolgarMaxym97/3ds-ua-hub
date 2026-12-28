@@ -37,7 +37,7 @@ export function Catalog({ api, onContact }: { api: string; onContact: (reason: C
     <main className="page">
       <div className="page-head">
         <div>
-          <h1>Українські переклади ігор для Nintendo 3DS</h1>
+          <h1>Українізатори й українські переклади ігор для Nintendo 3DS</h1>
           <p className="lead">
             Усе з цього списку встановлюється на консоль через застосунок 3DS&nbsp;UA&nbsp;Hub.
           </p>

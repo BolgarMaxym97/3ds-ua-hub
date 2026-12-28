@@ -243,7 +243,7 @@ function describe(path: string, list: Item[]): Page {
 }
 
 function catalogPage(list: Item[]): Page {
-  const title = `Українські переклади ігор для Nintendo 3DS — ${SITE}`;
+  const title = `Українізатори ігор для Nintendo 3DS — українські переклади | ${SITE}`;
   const description =
     `Каталог українських перекладів (українізаторів) ігор для Nintendo 3DS: ${list.length} ${plural(list.length)}. ` +
     "Встановлення в кілька натискань через застосунок 3DS UA Hub прямо на консолі.";
@@ -256,7 +256,7 @@ function catalogPage(list: Item[]): Page {
     description,
     path: "/",
     index: true,
-    body: `<main class="page"><h1>Українські переклади ігор для Nintendo 3DS</h1>
+    body: `<main class="page"><h1>Українізатори й українські переклади ігор для Nintendo 3DS</h1>
 <p>${esc(description)}</p>
 <p><a href="/install">Як встановити 3DS UA Hub</a> · <a href="${GAMES_PATH}">Ігри українською: список і поради</a> · <a href="/upload">Додати свій переклад</a> · <a href="/translators">Перекладачам</a> · <a href="/mcp">MCP</a> · <a href="/api-docs">API</a></p>
 <ul>${rows.join("")}</ul></main>`,

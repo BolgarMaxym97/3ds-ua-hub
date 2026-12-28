@@ -3,7 +3,7 @@ import { ANY_REGION, byTitle } from "./api";
 // The list of games in the article /games-in-ukrainian, the same for the page (pages/Games.tsx) and
 // for the HTML the Worker serves (worker/src/seo.ts).
 export const GAMES_PATH = "/games-in-ukrainian";
-export const GAMES_TITLE = "Ігри на Nintendo 3DS українською: список і як встановити";
+export const GAMES_TITLE = "Українізатори для Nintendo 3DS: список ігор українською і як встановити";
 
 interface Listed {
   slug: string;

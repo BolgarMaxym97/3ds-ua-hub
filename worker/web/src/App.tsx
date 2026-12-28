@@ -18,7 +18,7 @@ import { Link, navigate, usePath } from "./router";
 
 const API = PLATFORMS.find((p) => p.id === "3ds")!.api!;
 
-const DEFAULT_TITLE = "Українські переклади ігор для Nintendo 3DS — 3DS UA Hub";
+const DEFAULT_TITLE = "Українізатори ігор для Nintendo 3DS — українські переклади | 3DS UA Hub";
 const TITLES: Record<string, string> = {
   "/install": "Як встановити 3DS UA Hub на Nintendo 3DS",
   [GAMES_PATH]: GAMES_TITLE,
