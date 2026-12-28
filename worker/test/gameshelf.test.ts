@@ -384,6 +384,16 @@ describe("turning an item into the form", () => {
     expect(regionOf(null, "CTR-P-AREE")).toBe("USA");
     expect(regionOf(null, "CTR-P-AREJ")).toBe("JPN");
     expect(regionOf(null, null)).toBeNull();
+  });
+
+  it("takes a game sold as one for every region (Pokémon X, CTR-P-EKJA)", () => {
+    const [variant] = item(1).variants;
+    const variants = variantsOf(item(1, { variants: [{ ...variant, region: null, product: "CTR-P-EKJA" }] }));
+    expect(variants).toMatchObject([{ region: "ALL" }]);
+    expect(checkForm({ variants }, { imported: true }).errors.filter((e) => e.field === "variants")).toEqual([]);
+  });
+
+  it("refuses a game of an unknown region", () => {
     expect(() => variantsOf(item(1, { variants: [{ ...item(1).variants[0], region: null }] }))).toThrow(/регіон/);
   });
 

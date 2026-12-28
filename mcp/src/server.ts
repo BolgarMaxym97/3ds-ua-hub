@@ -36,7 +36,7 @@ const FIELDS = {
     .array(
       z.object({
         tid: z.string().describe("Title ID гри, 16 hex, напр. 0004000000053F00"),
-        region: z.enum(REGIONS),
+        region: z.enum(REGIONS).describe("Регіон гри. ALL — одна гра на всі регіони (код гри закінчується на A, напр. CTR-P-EKJA)"),
         game_version: z.string().optional().describe("Оновлення гри, під яке зроблено патч: порожньо — будь-яке, 0 — без оновлень, інакше як у FBI, напр. 1.1.0. З code.ips вкажіть версію"),
         qr_url: z.string().optional().describe("Сторінка гри для тих, у кого її немає"),
       }),

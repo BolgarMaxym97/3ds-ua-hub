@@ -174,7 +174,7 @@ npx wrangler d1 execute 3ds-ua-hub --remote --file=~/hub-upload/super-mario-3d-l
 
 | Поле | Що писати |
 |---|---|
-| `region` | `EUR`, `USA`, `JPN`, `KOR`, `CHN`, `TWN` |
+| `region` | `EUR`, `USA`, `JPN`, `KOR`, `CHN`, `TWN`; `ALL` — одна гра на всі регіони (код закінчується на `A`, напр. `CTR-P-EKJA`) або CIA |
 | `title_id` | 16 символів, **великі** літери. Для CIA — Title ID самої CIA |
 | `product_code` | код гри, напр. `CTR-P-AREP`; для ручного вибору |
 | `game_version` | `NULL` = будь-яка; число = потрібна версія оновлення гри у форматі AM (`major·1024 + minor·16 + micro`, тож v1.1.0 = 1040; дивись нижче) |

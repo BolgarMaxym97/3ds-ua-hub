@@ -48,9 +48,10 @@ export interface GsFullItem {
 
 export class ImportError extends Error {}
 
-// The product code's last letter is the region the cartridge was made for (CTR-P-AT3P -> EUR).
+// The product code's last letter is the region the cartridge was made for (CTR-P-AT3P -> EUR);
+// A is one game for all of them (Pokémon X, CTR-P-EKJA).
 const PRODUCT_REGION: Record<string, Region> = {
-  E: "USA", J: "JPN", K: "KOR", C: "CHN", W: "TWN",
+  A: "ALL", E: "USA", J: "JPN", K: "KOR", C: "CHN", W: "TWN",
   P: "EUR", D: "EUR", F: "EUR", S: "EUR", I: "EUR", U: "EUR", V: "EUR", X: "EUR", Y: "EUR", Z: "EUR",
 };
 

@@ -7,7 +7,8 @@ import { IMAGES, WEB_IMAGE } from "./validate/content";
 export const MAX_PATCH_BYTES = 50 * 1024 * 1024;
 // A CIA by link: the app keeps sizes in 32 bits.
 export const MAX_CIA_BYTES = 0xffffffff;
-export const REGIONS = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN"] as const;
+// ALL: one game for every region (Pokémon X), or a CIA.
+export const REGIONS = ["EUR", "USA", "JPN", "KOR", "CHN", "TWN", "ALL"] as const;
 // What a submission brings: a Luma patch (a zip uploaded here) or a CIA by link to its author's server.
 export const FORMATS = ["patch", "cia"] as const;
 export type SubmissionFormat = (typeof FORMATS)[number];

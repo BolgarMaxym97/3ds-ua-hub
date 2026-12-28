@@ -8,7 +8,7 @@ import type { Issue } from "../../../src/validate/rules";
 import { checkPatch, checkPicture, checkWebPicture, mb, type PatchCheck } from "../checkFiles";
 import type { ContactReason } from "../components/ContactModal";
 import { Link } from "../router";
-import { fetchCatalog, type CatalogItem } from "../api";
+import { fetchCatalog, regionLabel, type CatalogItem } from "../api";
 import { ApiError, createSubmission, finalizeSubmission, reportProblem, requestOwnerCode, uploadPart, uploadStatus, verifyOwnerCode, type NewSubmission } from "../submissions";
 import { Turnstile } from "../components/Turnstile";
 
@@ -442,7 +442,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                         <option value="">— регіон —</option>
                         {REGIONS.map((r) => (
                           <option key={r} value={r}>
-                            {r}
+                            {regionLabel(r)}
                           </option>
                         ))}
                       </select>
