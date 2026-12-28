@@ -17,9 +17,6 @@ export function Support() {
           <a className="button" href={CONTACTS.jar} target="_blank" rel="noreferrer">
             Задонатити на банку
           </a>
-          <a className="button button--ghost" href={CONTACTS.sideQuest} target="_blank" rel="noreferrer">
-            Telegram-канал Side Quest
-          </a>
         </div>
       </section>
     </main>

@@ -14,7 +14,6 @@ import { Support } from "./pages/Support";
 import { Translators } from "./pages/Translators";
 import { Upload } from "./pages/Upload";
 import { PLATFORMS } from "./platforms";
-import { CONTACTS } from "./contacts";
 import { Link, navigate, usePath } from "./router";
 
 const API = PLATFORMS.find((p) => p.id === "3ds")!.api!;
@@ -66,9 +65,6 @@ export function App() {
           <ContactLinks />
           <div className="footer__bottom small muted">
             <span>© {new Date().getFullYear()} Max Bolhar</span>
-            <a href={CONTACTS.sideQuest} target="_blank" rel="noreferrer">
-              Telegram-канал Side Quest
-            </a>
             <Link href={GAMES_PATH}>Ігри українською: список</Link>
             <a href="/feed/">RSS нових перекладів</a>
             <Link href="/api-docs">API</Link>

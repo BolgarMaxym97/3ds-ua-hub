@@ -41,7 +41,9 @@ button { font: inherit; }
 .strong { color: var(--text); font-weight: 600; }
 .mono { font-family: var(--mono); }
 .center { text-align: center; padding: 48px 0; }
-.lead { margin: 0; color: var(--muted); max-width: 640px; }
+.lead { margin: 0; color: var(--muted); max-width: 640px; text-wrap: balance; }
+.lead-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; }
+.lead-links a { white-space: nowrap; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* header */
