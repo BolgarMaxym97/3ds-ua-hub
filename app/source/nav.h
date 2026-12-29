@@ -30,4 +30,9 @@ bool rect_hit(Rect r, int x, int y);
  * the row. Returns `from` when nothing lies that way. */
 int nav_move(const Target *t, int n, int from, NavDir dir);
 
+/* A screenful of a list of `n` rows, `shown` of them on screen: NAV_RIGHT the next, NAV_LEFT the
+ * one before. The selection keeps its place on the screen; at the ends it goes to the last or
+ * the first row. */
+void nav_page(int n, int shown, int *sel, int *scroll, NavDir dir);
+
 #endif

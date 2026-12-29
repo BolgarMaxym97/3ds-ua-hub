@@ -12,6 +12,28 @@ static void expect(int ok, const char *what)
         failures++;
 }
 
+static bool pages_to(int n, int shown, int sel, int scroll, NavDir dir, int want_sel, int want_scroll)
+{
+    nav_page(n, shown, &sel, &scroll, dir);
+    return sel == want_sel && scroll == want_scroll;
+}
+
+/* From every place in lists of every length, the selected row must stay on the screen. */
+static bool page_keeps_sel_visible(void)
+{
+    for (int n = 1; n <= 20; n++)
+        for (int shown = 1; shown <= 6; shown++)
+            for (int scroll = 0; scroll == 0 || scroll <= n - shown; scroll++)
+                for (int sel = scroll; sel < scroll + shown && sel < n; sel++)
+                    for (int dir = NAV_LEFT; dir <= NAV_RIGHT; dir++) {
+                        int s = sel, top = scroll;
+                        nav_page(n, shown, &s, &top, (NavDir)dir);
+                        if (s < 0 || s >= n || top < 0 || s < top || s >= top + shown)
+                            return false;
+                    }
+    return true;
+}
+
 int main(void)
 {
     /* Catalog, bottom screen: three tabs, then the list rows (B1 in the design). */
@@ -54,6 +76,15 @@ int main(void)
     Rect r = {10, 10, 20, 20};
     expect(rect_hit(r, 10, 10) && rect_hit(r, 29, 29) && !rect_hit(r, 30, 10), "hit: edges");
     expect(nav_move(catalog, n, 99, NAV_DOWN) == 0, "a stale focus falls back to the first control");
+
+    /* The catalog's list, a screenful at a time. */
+    expect(pages_to(20, 5, 1, 0, NAV_RIGHT, 6, 5), "page: right shows the next rows, the selection keeps its place");
+    expect(pages_to(20, 5, 6, 5, NAV_LEFT, 1, 0), "page: left goes back");
+    expect(pages_to(12, 5, 5, 5, NAV_RIGHT, 10, 7), "page: a short last page fills the screen");
+    expect(pages_to(12, 5, 10, 7, NAV_RIGHT, 11, 7), "page: right at the end goes to the last row");
+    expect(pages_to(12, 5, 3, 2, NAV_LEFT, 0, 0), "page: left near the start goes to the first row");
+    expect(pages_to(3, 5, 1, 0, NAV_RIGHT, 2, 0) && pages_to(3, 5, 1, 0, NAV_LEFT, 0, 0), "page: a list shorter than the screen does not scroll");
+    expect(page_keeps_sel_visible(), "page: the selected row is always on screen");
 
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;

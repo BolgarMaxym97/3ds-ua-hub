@@ -40,3 +40,17 @@ int nav_move(const Target *t, int n, int from, NavDir dir)
     }
     return best;
 }
+
+static int clamp(int value, int max)
+{
+    if (value > max)
+        value = max;
+    return value < 0 ? 0 : value;
+}
+
+void nav_page(int n, int shown, int *sel, int *scroll, NavDir dir)
+{
+    int by = dir == NAV_RIGHT ? shown : -shown;
+    *sel = clamp(*sel + by, n - 1);
+    *scroll = clamp(*scroll + by, n - shown);
+}

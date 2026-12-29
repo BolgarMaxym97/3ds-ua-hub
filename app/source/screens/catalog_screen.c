@@ -144,14 +144,17 @@ static void enter(App *app)
 }
 
 /* Up and down walk the whole list, scrolling it; only above the first row does the focus leave
- * for the tabs. */
+ * for the tabs. Left and right turn it a screenful at a time. */
 static bool dpad(App *app, NavDir dir)
 {
     int base = rows_base(app), row = app->focus - base;
     if (row < 0 || !app->list_n)
         return false;
-    if (dir == NAV_LEFT || dir == NAV_RIGHT)
+    if (dir == NAV_LEFT || dir == NAV_RIGHT) {
+        nav_page(app->list_n, visible_rows(app), &app->sel, &app->scroll, dir);
+        app->focus = base + app->sel - app->scroll;
         return true;
+    }
     if (dir == NAV_UP && app->sel == 0)
         return false;
     app->sel += dir == NAV_DOWN ? 1 : -1;
