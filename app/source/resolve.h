@@ -40,6 +40,9 @@ typedef struct {
  * settles a tie. */
 MatchResult resolve_patch(const CatItem *item, const ConsoleTitle *titles, int n, const char *console_region, Match *out);
 
+/* Is a game of this patch on the console, of any region and version? */
+bool resolve_game_here(const CatItem *item, const ConsoleTitle *titles, int n);
+
 /* A patch on a game picked by hand: the variant of that game's region (by its product code),
  * else -1 when the translation has none for that region. */
 int resolve_manual(const CatItem *item, const ConsoleTitle *title);

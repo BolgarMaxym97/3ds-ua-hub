@@ -49,14 +49,30 @@ static bool parse(C2D_Text *text, FontWeight weight, const char *str)
     return true;
 }
 
+/* Widths already measured, at the font's own size: they scale with it. The same strings are measured
+ * every frame, a cut or wrapped one many times over. */
+#define WIDTHS 1024 /* a power of two */
+static struct {
+    u64 key;
+    float w;
+} widths[WIDTHS];
+
 float ui_text_width(float px, FontWeight weight, const char *str)
 {
-    C2D_Text text;
-    float w = 0, h = 0, s = px / FONT_EM;
-    C2D_TextBufClear(measure_buf);
-    if (C2D_TextFontParse(&text, fonts[weight], measure_buf, str))
-        C2D_TextGetDimensions(&text, s, s, &w, &h);
-    return w;
+    u64 key = 14695981039346656037ull ^ weight; /* FNV-1a */
+    for (const char *p = str; *p; p++)
+        key = (key ^ (u8)*p) * 1099511628211ull;
+    unsigned at = (unsigned)(key ^ key >> 32) & (WIDTHS - 1);
+    if (widths[at].key != key) {
+        C2D_Text text;
+        float w = 0, h = 0;
+        C2D_TextBufClear(measure_buf);
+        if (C2D_TextFontParse(&text, fonts[weight], measure_buf, str))
+            C2D_TextGetDimensions(&text, 1, 1, &w, &h);
+        widths[at].key = key;
+        widths[at].w = w;
+    }
+    return widths[at].w * (px / FONT_EM);
 }
 
 float ui_text(float x, float y, float px, FontWeight weight, u32 color, const char *str)

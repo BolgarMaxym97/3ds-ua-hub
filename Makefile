@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-VERSION := 1.3.0
+VERSION := 1.4.0
 
 # Python with fontTools and Pillow (requirements.txt): `make venv` once.
 PY := .venv/bin/python
@@ -67,6 +67,9 @@ test: ## host tests of the app's portable code
 	cc -std=c99 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -o build/fsutil_test app/tests/fsutil_test.c \
 		app/source/core/fsutil.c app/source/core/sha256.c
 	build/fsutil_test build/fsutil_sd
+	cc -std=c99 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -o build/texfile_test app/tests/texfile_test.c \
+		app/source/core/texfile.c app/source/core/fsutil.c app/source/core/sha256.c
+	build/texfile_test build/texfile_sd
 	cc -std=c99 -O2 -Wall -Wextra -Werror -o build/resolve_test app/tests/resolve_test.c app/source/resolve.c app/source/catalog.c \
 		app/vendor/cJSON.c app/vendor/monocypher.c app/vendor/monocypher-ed25519.c
 	build/resolve_test

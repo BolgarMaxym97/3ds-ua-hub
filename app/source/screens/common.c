@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../image.h"
+#include "../perf.h"
 #include "../ui.h"
 
 /* The title plate on a banner: the ink colour at 84%, chosen over an outline or a gradient
@@ -44,7 +45,10 @@ bool ask_text(char *text, size_t size, const char *hint)
     swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, (int)(size - 1) / 2);
     swkbdSetHintText(&kb, hint);
     swkbdSetInitialText(&kb, text);
-    if (swkbdInputText(&kb, typed, size) != SWKBD_BUTTON_CONFIRM)
+    u64 began = perf_now();
+    SwkbdButton pressed = swkbdInputText(&kb, typed, size);
+    perf_since(PERF_KEYBOARD, began);
+    if (pressed != SWKBD_BUTTON_CONFIRM)
         return false;
     const char *from = typed;
     while (*from == ' ')

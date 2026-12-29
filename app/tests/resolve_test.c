@@ -71,6 +71,8 @@ int main(void)
     ConsoleTitle none[] = {kart};
     expect(resolve_patch(&m, none, 1, "EUR", &match) == MATCH_NOT_FOUND, "no game of it: not found");
     expect(resolve_patch(&m, none, 0, "EUR", &match) == MATCH_NOT_FOUND, "no games at all: not found");
+    expect(resolve_game_here(&m, only_usa, 1) && !resolve_game_here(&m, none, 1) && !resolve_game_here(&m, none, 0),
+           "game here: any region's, or not");
 
     CatItem needs = mario(1040); /* the USA patch was made for update v1.1.0 */
     ConsoleTitle usa_old = title(0x0004000000054000ULL, "CTR-P-AREE", UPDATE_NONE);

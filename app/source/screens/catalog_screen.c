@@ -26,7 +26,7 @@ static bool offline(const App *app)
     return app->hub.state == LOAD_OFFLINE || app->hub.state == LOAD_RUNNING || app->hub.state == LOAD_TOO_NEW;
 }
 
-/* Only patches or only CIAs: the list is not the whole catalog, and a bar says so. */
+/* Only patches, only CIAs or only my games: the list is not the whole catalog, and a bar says so. */
 static bool filtered(const App *app)
 {
     return app->opts.kinds != KINDS_ALL;
@@ -409,7 +409,7 @@ static void draw_bottom(const App *app)
             ui_rrect(r.x, r.y, r.w, r.h, r.h / 2, COL_CARD);
         char label[32];
         snprintf(label, sizeof label, "%s · %d", tab_names[i],
-                 app->states ? view_count(&app->hub.catalog, app->states, &app->opts, (Tab)i) : 0);
+                 app->states && app->game_here ? view_count(&app->hub.catalog, app->states, app->game_here, &app->opts, (Tab)i) : 0);
         ui_text_center(r.x + r.w / 2, r.y + 3.5f, 10, FONT_HEAVY, on ? COL_INK : COL_BODY, label);
     }
 
@@ -446,13 +446,16 @@ static void draw_bottom(const App *app)
         ui_rrect(PAD, y, BOTTOM_W - 2 * PAD, BAR_H, 8, COL_BLUE_BG);
         ui_icon(ICON_LIST, PAD + 12, y + BAR_H / 2, 12, COL_BLUE);
         ui_text(PAD + 22, y + 5, 10.5f, FONT_HEAVY, COL_BODY,
-                app->opts.kinds == KINDS_PATCH ? "Фільтр: лише патчі" : "Фільтр: лише програми (CIA)");
+                app->opts.kinds == KINDS_PATCH ? "Фільтр: лише патчі"
+                : app->opts.kinds == KINDS_CIA ? "Фільтр: лише програми (CIA)"
+                                               : "Фільтр: патчі до моїх ігор");
         ui_text_right(BOTTOM_W - PAD - 8, y + 5, 10.5f, FONT_HEAVY, COL_BLUE, "Скинути");
     }
 
     if (!app->list_n) {
         ui_text_center(BOTTOM_W / 2, list_top(app) + 50, 11, FONT_BOLD, COL_MUTED,
-                       app->opts.tab == TAB_ALL ? "Тут нічого немає" : "Порожньо");
+                       app->opts.kinds == KINDS_MY_GAMES && !app->hub.titles_ready ? "Шукаю ігри на консолі…"
+                       : app->opts.tab == TAB_ALL ? "Тут нічого немає" : "Порожньо");
     }
     for (int i = 0; i < rows_shown(app); i++)
         draw_row(app, app->scroll + i, row_rect(app, i));

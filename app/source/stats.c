@@ -112,7 +112,7 @@ const char *stats_send(Stats *s, Report *r)
     s->delivered = false;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    s->thread = threadCreate(post, s, 16 * 1024, prio + 1, -2, false);
+    s->thread = threadCreate(post, s, 16 * 1024, prio + 2, -2, false);
     if (!s->thread) {
         s->busy = false;
         return "failed";

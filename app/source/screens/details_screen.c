@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../probe.h"
 #include "../shots.h"
 #include "../titles.h"
 #include "../ui.h"
@@ -78,6 +79,7 @@ static void press_main(App *app)
     } else if (c->blocked == ERR_GAME_NOT_FOUND) {
         app_go(app, SCREEN_NOTFOUND);
     } else if (c->blocked != ERR_NONE || c->variant < 0) {
+        probe_space_again();
         app_check(app); /* "Перевірити знову": room may have been made, the cartridge put in */
     } else if (item(app)->kind == KIND_CIA) {
         app_install(app, c->variant, -1, false, false);

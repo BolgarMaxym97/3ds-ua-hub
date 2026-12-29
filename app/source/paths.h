@@ -14,5 +14,6 @@
 #define CATALOG_CACHE_SIG CACHE_DIR "/catalog.sig"
 #define CATALOG_CACHE_TIME CACHE_DIR "/catalog.time" /* when it was fetched: "2026-10-25 14:02" */
 #define IMAGE_CACHE CACHE_DIR "/img"                  /* <sha256>.png: banners and icons */
+#define TEX_CACHE CACHE_DIR "/tex"                    /* the same as tiles for the GPU, made here */
 
 #endif

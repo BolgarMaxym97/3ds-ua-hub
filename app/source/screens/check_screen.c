@@ -6,6 +6,7 @@
 
 #include "../core/fsutil.h"
 #include "../paths.h"
+#include "../probe.h"
 #include "../ui.h"
 #include "common.h"
 
@@ -62,7 +63,8 @@ static void run(App *app)
 
     bool sd = sd_writable();
     char free_text[24];
-    size_text(free_text, sizeof free_text, job_sd_free());
+    u64 free_bytes = probe_space();
+    size_text(free_text, sizeof free_text, free_bytes);
     if (!sd) {
         problem("SD-карта не дає записувати. Вимкніть консоль, вийміть карту й пересуньте перемикач Lock угору. Не "
                 "допомогло — перевірте карту на комп'ютері.");
@@ -92,7 +94,7 @@ static void run(App *app)
     snprintf(add(online || asking ? MARK_OK : MARK_WARN, "Wi-Fi і сервер каталогу")->value, sizeof rows[0].value, "%s",
              online ? "доступні" : asking ? "перевіряю…" : "немає · каталог з SD-карти");
 
-    snprintf(add(sd ? MARK_OK : MARK_BAD, "SD-карта")->value, sizeof rows[0].value, sd ? "запис працює · %s вільно" : "запис не працює",
+    snprintf(add(sd ? MARK_OK : MARK_BAD, "SD-карта")->value, sizeof rows[0].value, !sd ? "запис не працює" : free_bytes ? "запис працює · %s вільно" : "запис працює",
              free_text);
 
     u32 count = 0;

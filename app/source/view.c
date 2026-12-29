@@ -64,7 +64,7 @@ bool text_matches(const char *query, const char *a, const char *b)
     }
 }
 
-static bool shown(const CatItem *it, ItemState state, const ViewOpts *opts, Tab tab)
+static bool shown(const CatItem *it, ItemState state, bool game_here, const ViewOpts *opts, Tab tab)
 {
     if (tab == TAB_INSTALLED && state == ITEM_NEW)
         return false;
@@ -73,6 +73,8 @@ static bool shown(const CatItem *it, ItemState state, const ViewOpts *opts, Tab 
     if (opts->kinds == KINDS_PATCH && it->kind != KIND_PATCH)
         return false;
     if (opts->kinds == KINDS_CIA && it->kind != KIND_CIA)
+        return false;
+    if (opts->kinds == KINDS_MY_GAMES && (it->kind != KIND_PATCH || !game_here))
         return false;
     return text_matches(opts->query, it->title, it->authors);
 }
@@ -97,11 +99,11 @@ static int compare(const void *a, const void *b)
     return i - j; /* the catalog's own order: newest first, and a stable tie-break */
 }
 
-int view_build(const Catalog *cat, const ItemState *states, const ViewOpts *opts, int *out)
+int view_build(const Catalog *cat, const ItemState *states, const bool *game_here, const ViewOpts *opts, int *out)
 {
     int n = 0;
     for (int i = 0; i < cat->n; i++)
-        if (shown(&cat->items[i], states[i], opts, opts->tab))
+        if (shown(&cat->items[i], states[i], game_here[i], opts, opts->tab))
             out[n++] = i;
     sorting = cat;
     sort_order = opts->sort;
@@ -109,10 +111,10 @@ int view_build(const Catalog *cat, const ItemState *states, const ViewOpts *opts
     return n;
 }
 
-int view_count(const Catalog *cat, const ItemState *states, const ViewOpts *opts, Tab tab)
+int view_count(const Catalog *cat, const ItemState *states, const bool *game_here, const ViewOpts *opts, Tab tab)
 {
     int n = 0;
     for (int i = 0; i < cat->n; i++)
-        n += shown(&cat->items[i], states[i], opts, tab);
+        n += shown(&cat->items[i], states[i], game_here[i], opts, tab);
     return n;
 }

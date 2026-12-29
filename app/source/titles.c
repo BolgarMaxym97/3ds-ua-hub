@@ -190,3 +190,65 @@ int titles_installed_version(u64 title_id)
         return -1;
     return info.version;
 }
+
+void installed_free(Installed *in)
+{
+    free(in->ids);
+    free(in->versions);
+    memset(in, 0, sizeof *in);
+}
+
+static int installed_index(const Installed *in, u64 title_id)
+{
+    for (int i = 0; i < in->n; i++)
+        if (in->ids[i] == title_id)
+            return i;
+    return -1;
+}
+
+void installed_read(Installed *out, const Catalog *cat)
+{
+    installed_free(out);
+    u32 count = 0, read = 0;
+    if (R_FAILED(AM_GetTitleCount(MEDIATYPE_SD, &count)))
+        return;
+    out->ids = calloc(count + 1, sizeof *out->ids);
+    out->versions = calloc(count + 1, sizeof *out->versions);
+    u64 *ours = calloc(count + 1, sizeof *ours);
+    AM_TitleEntry *info = calloc(count + 1, sizeof *info);
+    if (!out->ids || !out->versions || !ours || !info ||
+        (count && R_FAILED(AM_GetTitleList(&read, MEDIATYPE_SD, count, out->ids)))) {
+        installed_free(out);
+        goto done;
+    }
+    out->n = (int)read;
+    u32 n = 0;
+    for (int i = 0; i < cat->n; i++) {
+        const CatItem *it = &cat->items[i];
+        for (int v = 0; it->kind == KIND_CIA && v < it->n_variants; v++) {
+            int at = installed_index(out, it->variants[v].title_id);
+            if (at < 0 || out->versions[at] < 0)
+                continue;
+            out->versions[at] = -1; /* asked for: once, whoever else names it */
+            ours[n++] = it->variants[v].title_id;
+        }
+    }
+    if (n && R_FAILED(AM_GetTitleInfo(MEDIATYPE_SD, n, ours, info))) {
+        installed_free(out);
+        goto done;
+    }
+    for (u32 i = 0; i < n; i++)
+        out->versions[installed_index(out, ours[i])] = info[i].version;
+    out->known = true;
+done:
+    free(ours);
+    free(info);
+}
+
+int installed_version(const Installed *in, u64 title_id)
+{
+    if (!in->known)
+        return titles_installed_version(title_id);
+    int at = installed_index(in, title_id);
+    return at < 0 ? -1 : in->versions[at];
+}

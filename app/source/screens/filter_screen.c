@@ -4,19 +4,25 @@
 #include "../ui.h"
 #include "common.h"
 
-static const char *const kind_names[KINDS_COUNT] = {"Усі", "Патч", "CIA"};
+static const char *const kind_names[KINDS_COUNT] = {"Усі", "Патч", "CIA", "Мої ігри"};
 static const char *const sort_names[SORT_COUNT] = {"Нові", "А–Я", "Популярні"};
-static const char *const kind_long[KINDS_COUNT] = {"Патч і CIA", "Лише патчі", "Лише CIA"};
+static const char *const kind_long[KINDS_COUNT] = {"Патч і CIA", "Лише патчі", "Лише CIA", "Патчі до ігор на консолі"};
 static const char *const sort_long[SORT_COUNT] = {"Нові спочатку", "За назвою", "Популярні спочатку"};
 
-#define CHIP_W 94
+#define CHIP_GAP 6
 #define CHIP_H 22
 #define KIND_Y 30
 #define SORT_Y 86
 
+static int chips(int row)
+{
+    return row ? SORT_COUNT : KINDS_COUNT;
+}
+
 static Rect chip(int row, int i)
 {
-    return (Rect){PAD + 2 + i * (CHIP_W + 6), row ? SORT_Y : KIND_Y, CHIP_W, CHIP_H};
+    int n = chips(row), w = (BOTTOM_W - 2 * (PAD + 2) - (n - 1) * CHIP_GAP) / n;
+    return (Rect){PAD + 2 + i * (w + CHIP_GAP), row ? SORT_Y : KIND_Y, w, CHIP_H};
 }
 
 static int targets(const App *app, Target *out)
@@ -24,7 +30,7 @@ static int targets(const App *app, Target *out)
     (void)app;
     int n = 0;
     for (int row = 0; row < 2; row++)
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < chips(row); i++)
             out[n++] = (Target){chip(row, i), 11};
     return n;
 }
@@ -54,12 +60,12 @@ static void update(App *app, const Input *in)
         apply(app, KINDS_ALL, SORT_NAME);
     if (!in->tapped)
         return;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < KINDS_COUNT; i++)
         if (rect_hit(chip(0, i), in->tap_x, in->tap_y))
             apply(app, (KindFilter)i, app->opts.sort);
+    for (int i = 0; i < SORT_COUNT; i++)
         if (rect_hit(chip(1, i), in->tap_x, in->tap_y))
             apply(app, app->opts.kinds, (SortOrder)i);
-    }
 }
 
 static void draw_top(const App *app)
@@ -87,10 +93,10 @@ static void draw_bottom(const App *app)
 {
     ui_text(PAD + 2, 12, 10, FONT_HEAVY, COL_MUTED, "Тип українізатора");
     ui_text(PAD + 2, 68, 10, FONT_HEAVY, COL_MUTED, "Сортування");
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < KINDS_COUNT; i++)
         draw_chip(chip(0, i), kind_names[i], (int)app->opts.kinds == i);
+    for (int i = 0; i < SORT_COUNT; i++)
         draw_chip(chip(1, i), sort_names[i], (int)app->opts.sort == i);
-    }
     static const char *const hints[] = {"A", "Вибрати", "Y", "Скинути", "B", "До списку", NULL};
     draw_hints(hints);
 }

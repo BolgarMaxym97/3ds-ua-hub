@@ -45,6 +45,14 @@ MatchResult resolve_patch(const CatItem *item, const ConsoleTitle *titles, int n
     return version_fits(&item->variants[pick], titles[out->title].update_version) ? MATCH_FOUND : MATCH_WRONG_VERSION;
 }
 
+bool resolve_game_here(const CatItem *item, const ConsoleTitle *titles, int n)
+{
+    for (int v = 0; item->kind == KIND_PATCH && v < item->n_variants; v++)
+        if (find_title(titles, n, item->variants[v].title_id) >= 0)
+            return true;
+    return false;
+}
+
 int resolve_manual(const CatItem *item, const ConsoleTitle *title)
 {
     const char *region = region_of_product(title->product);

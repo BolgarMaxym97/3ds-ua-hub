@@ -34,46 +34,53 @@ int main(void)
     };
     Catalog cat = {.items = items, .n = 4};
     ItemState states[] = {ITEM_UPDATE, ITEM_INSTALLED, ITEM_INSTALLED, ITEM_NEW};
+    bool here[] = {false, true, true, true}; /* the CIA's own title is there too */
     int out[4];
 
     ViewOpts all = {TAB_ALL, KINDS_ALL, SORT_NEW, ""};
-    int n = view_build(&cat, states, &all, out);
+    int n = view_build(&cat, states, here, &all, out);
     expect(n == 4 && out[0] == 0 && out[1] == 1 && out[2] == 2 && out[3] == 3, "all: catalog order, newest first");
 
     ViewOpts installed = {TAB_INSTALLED, KINDS_ALL, SORT_NEW, ""};
-    n = view_build(&cat, states, &installed, out);
+    n = view_build(&cat, states, here, &installed, out);
     expect(n == 3 && out[0] == 0 && out[1] == 1 && out[2] == 2, "installed: includes the ones with updates");
 
     ViewOpts updates = {TAB_UPDATES, KINDS_ALL, SORT_NEW, ""};
-    n = view_build(&cat, states, &updates, out);
+    n = view_build(&cat, states, here, &updates, out);
     expect(n == 1 && out[0] == 0, "updates: only the ones with a newer version");
 
     ViewOpts cia = {TAB_ALL, KINDS_CIA, SORT_NEW, ""};
-    n = view_build(&cat, states, &cia, out);
+    n = view_build(&cat, states, here, &cia, out);
     expect(n == 1 && out[0] == 2, "kind: CIA only");
 
     ViewOpts patches = {TAB_ALL, KINDS_PATCH, SORT_NEW, ""};
-    expect(view_build(&cat, states, &patches, out) == 3, "kind: patches only");
+    expect(view_build(&cat, states, here, &patches, out) == 3, "kind: patches only");
+
+    ViewOpts mine = {TAB_ALL, KINDS_MY_GAMES, SORT_NEW, ""};
+    n = view_build(&cat, states, here, &mine, out);
+    expect(n == 2 && out[0] == 1 && out[1] == 3, "my games: patches whose game is here, no CIA");
+    expect(view_count(&cat, states, here, &mine, TAB_INSTALLED) == 1 && view_count(&cat, states, here, &mine, TAB_UPDATES) == 0,
+           "my games: the tabs count it");
 
     ViewOpts by_name = {TAB_ALL, KINDS_ALL, SORT_NAME, ""};
-    n = view_build(&cat, states, &by_name, out);
+    n = view_build(&cat, states, here, &by_name, out);
     expect(n == 4 && out[0] == 3 && out[1] == 1 && out[2] == 0 && out[3] == 2,
            "name: A-Z, case does not matter, Cyrillic after Latin");
 
     ViewOpts popular = {TAB_ALL, KINDS_ALL, SORT_POPULAR, ""};
-    n = view_build(&cat, states, &popular, out);
+    n = view_build(&cat, states, here, &popular, out);
     expect(n == 4 && out[0] == 3 && out[1] == 1 && out[2] == 0 && out[3] == 2, "popular: most installs, ties by name");
 
-    expect(view_count(&cat, states, &all, TAB_INSTALLED) == 3 && view_count(&cat, states, &all, TAB_UPDATES) == 1,
+    expect(view_count(&cat, states, here, &all, TAB_INSTALLED) == 3 && view_count(&cat, states, here, &all, TAB_UPDATES) == 1,
            "count: per tab");
-    expect(view_count(&cat, states, &cia, TAB_INSTALLED) == 1, "count: tabs respect the kind filter");
+    expect(view_count(&cat, states, here, &cia, TAB_INSTALLED) == 1, "count: tabs respect the kind filter");
 
     items[2].pinned = true; /* the CIA, last by name and by popularity */
-    n = view_build(&cat, states, &by_name, out);
+    n = view_build(&cat, states, here, &by_name, out);
     expect(n == 4 && out[0] == 2 && out[1] == 3 && out[2] == 1 && out[3] == 0, "pinned: first by name, the rest A-Z");
-    n = view_build(&cat, states, &popular, out);
+    n = view_build(&cat, states, here, &popular, out);
     expect(n == 4 && out[0] == 2 && out[1] == 3, "pinned: first by popularity");
-    n = view_build(&cat, states, &all, out);
+    n = view_build(&cat, states, here, &all, out);
     expect(n == 4 && out[0] == 2 && out[1] == 0 && out[2] == 1 && out[3] == 3, "pinned: first by newest");
     items[2].pinned = false;
 
@@ -92,17 +99,17 @@ int main(void)
     strcpy(items[1].authors, "Side Quest");
     strcpy(items[3].authors, "Side Quest");
     ViewOpts found = {TAB_ALL, KINDS_ALL, SORT_NAME, "side quest"};
-    n = view_build(&cat, states, &found, out);
+    n = view_build(&cat, states, here, &found, out);
     expect(n == 2 && out[0] == 3 && out[1] == 1, "search: by authors, sorted");
     found.tab = TAB_INSTALLED;
-    expect(view_build(&cat, states, &found, out) == 1 && out[0] == 1, "search: inside the tab");
-    expect(view_count(&cat, states, &found, TAB_ALL) == 2 && view_count(&cat, states, &found, TAB_UPDATES) == 0,
+    expect(view_build(&cat, states, here, &found, out) == 1 && out[0] == 1, "search: inside the tab");
+    expect(view_count(&cat, states, here, &found, TAB_ALL) == 2 && view_count(&cat, states, here, &found, TAB_UPDATES) == 0,
            "search: the tabs count it");
     found.kinds = KINDS_CIA;
-    expect(view_count(&cat, states, &found, TAB_ALL) == 0, "search: together with the filter");
+    expect(view_count(&cat, states, here, &found, TAB_ALL) == 0, "search: together with the filter");
 
     Catalog empty = {.items = NULL, .n = 0};
-    expect(view_build(&empty, states, &all, out) == 0, "empty catalog");
+    expect(view_build(&empty, states, here, &all, out) == 0, "empty catalog");
 
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;

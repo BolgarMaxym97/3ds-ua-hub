@@ -1,6 +1,7 @@
 /* Banners, icons and screenshots: PNG files from the cache, as citro2d images, a few kept in
  * linear memory. The files are decoded on a thread of their own, so a screen never waits on one:
- * it draws its placeholder until the picture is ready. */
+ * it draws its placeholder until the picture is ready. Icons and banners are decoded once ever:
+ * their tiles stay on the card (cache/tex), and in memory once loaded. */
 #ifndef IMAGE_H
 #define IMAGE_H
 
@@ -17,6 +18,14 @@ void image_frame(void);
 const C2D_Image *image_get(const char *sha256);
 /* Starts decoding an image that is about to be drawn (the next entry's banner). */
 void image_prefetch(const char *sha256);
+
+/* From any thread. `image_warm`: this file is on the card, load it into memory when there is nothing
+ * better to do, in the order given. `image_arrived`: it has just been downloaded. */
+void image_warm(const char *sha256);
+void image_arrived(const char *sha256);
+/* What the screen shows a placeholder for because the file is not on the card: to download first.
+ * Returns how many. */
+int image_absent(char (*out)[65], int max);
 
 /* A screenshot (both screens, 400x480) in full; only the last one asked for is kept. NULL until
  * it is cached and decoded: ask again next frame. */

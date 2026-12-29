@@ -72,3 +72,10 @@ void store_image_path(char *out, size_t size, const char *sha)
 {
     snprintf(out, size, IMAGE_CACHE "/%s.png", sha);
 }
+
+/* Short names: a directory of 64-letter ones is several times longer to search, on every open. The
+ * file itself names its picture in full (core/texfile.h). */
+void store_tex_path(char *out, size_t size, const char *sha)
+{
+    snprintf(out, size, TEX_CACHE "/%.8s.tex", sha);
+}

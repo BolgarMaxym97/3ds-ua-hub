@@ -10,7 +10,8 @@
 #include "catalog.h"
 
 typedef enum { TAB_ALL, TAB_INSTALLED, TAB_UPDATES, TAB_COUNT } Tab;
-typedef enum { KINDS_ALL, KINDS_PATCH, KINDS_CIA, KINDS_COUNT } KindFilter;
+/* KINDS_MY_GAMES: patches whose game is on the console. */
+typedef enum { KINDS_ALL, KINDS_PATCH, KINDS_CIA, KINDS_MY_GAMES, KINDS_COUNT } KindFilter;
 typedef enum { SORT_NEW, SORT_NAME, SORT_POPULAR, SORT_COUNT } SortOrder;
 
 /* What the console has of an entry; until installing exists (step 4) everything is ITEM_NEW. */
@@ -27,10 +28,11 @@ typedef struct {
  * ("pokemon" finds "Pokémon") and to which apostrophe it is. No words: true. */
 bool text_matches(const char *query, const char *a, const char *b);
 
-/* Fills `out` with indices into `cat->items`; returns how many. `states` has one per item. */
-int view_build(const Catalog *cat, const ItemState *states, const ViewOpts *opts, int *out);
+/* Fills `out` with indices into `cat->items`; returns how many. `states` and `game_here` (the
+ * patch's game is on the console) have one per item. */
+int view_build(const Catalog *cat, const ItemState *states, const bool *game_here, const ViewOpts *opts, int *out);
 
 /* How many entries each tab would show with these filters (for the tab labels). */
-int view_count(const Catalog *cat, const ItemState *states, const ViewOpts *opts, Tab tab);
+int view_count(const Catalog *cat, const ItemState *states, const bool *game_here, const ViewOpts *opts, Tab tab);
 
 #endif

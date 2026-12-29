@@ -6,6 +6,8 @@
 
 #include "core/fsutil.h"
 #include "core/patch.h"
+#include "perf.h"
+#include "probe.h"
 #include "shots.h"
 #include "titles.h"
 #include "ui.h"
@@ -66,6 +68,7 @@ static void rescan_titles(App *app)
     titles_free(&app->hub.titles);
     app->hub.titles = fresh;
     app->hub.titles_ready = true;
+    installed_read(&app->hub.installed, &app->hub.catalog);
 }
 
 void app_init(App *app)
@@ -93,6 +96,7 @@ void app_exit(App *app)
     shots_exit();
     hub_exit(&app->hub);
     free(app->states);
+    free(app->game_here);
     free(app->list);
     free(app->picks);
     free(app->log);
@@ -146,9 +150,17 @@ static ItemState state_of(const App *app, const CatItem *it)
     if (!rec)
         return ITEM_NEW;
     /* a CIA removed from the system settings is not installed any more, whatever the record says */
-    if (it->kind == KIND_CIA && titles_installed_version(rec->title_id) < 0)
+    if (it->kind == KIND_CIA && installed_version(&app->hub.installed, rec->title_id) < 0)
         return ITEM_NEW;
     return version_cmp(it->version, rec->version) > 0 ? ITEM_UPDATE : ITEM_INSTALLED;
+}
+
+/* resolve_installed_cia() asks by title ID alone. */
+static const Installed *looking_in;
+
+static int look_up(u64 title_id)
+{
+    return installed_version(looking_in, title_id);
 }
 
 /* A CIA of the catalog put on the console without the Hub (FBI, Universal-Updater) gets its
@@ -156,9 +168,10 @@ static ItemState state_of(const App *app, const CatItem *it)
 static void adopt_cias(App *app, const Catalog *cat)
 {
     bool saved = false;
+    looking_in = &app->hub.installed;
     for (int i = 0; i < cat->n; i++) {
         const CatItem *it = &cat->items[i];
-        int v = app_record(app, it->slug) ? -1 : resolve_installed_cia(it, titles_installed_version);
+        int v = app_record(app, it->slug) ? -1 : resolve_installed_cia(it, look_up);
         if (v < 0)
             continue;
         Record r = {0};
@@ -175,24 +188,58 @@ static void adopt_cias(App *app, const Catalog *cat)
         load_records(app);
 }
 
-void app_rebuild_list(App *app)
+/* What is installed, for every entry; only when the catalog or the console may have changed. */
+static void refresh_states(App *app)
 {
+    u64 began = perf_now();
     const Catalog *cat = &app->hub.catalog;
     adopt_cias(app, cat);
-    int keep = app->list_n && app->sel < app->list_n ? app->list[app->sel] : -1;
     free(app->states);
-    free(app->list);
     app->states = calloc(cat->n ? (size_t)cat->n : 1, sizeof *app->states);
-    app->list = calloc(cat->n ? (size_t)cat->n : 1, sizeof *app->list);
     for (int i = 0; app->states && i < cat->n; i++)
         app->states[i] = state_of(app, &cat->items[i]);
-    app->list_n = app->states && app->list ? view_build(cat, app->states, &app->opts, app->list) : 0;
+    perf_since(PERF_STATES, began);
+}
+
+static int title_index(const Titles *t, u64 tid)
+{
+    for (int i = 0; i < t->n; i++)
+        if (t->items[i].title_id == tid)
+            return i;
+    return -1;
+}
+
+/* Which patches have their game on the console: by the catalog, or picked by hand. */
+static void find_games(App *app)
+{
+    const Catalog *cat = &app->hub.catalog;
+    const Titles *t = &app->hub.titles;
+    free(app->game_here);
+    app->game_here = calloc(cat->n ? (size_t)cat->n : 1, sizeof *app->game_here);
+    for (int i = 0; app->game_here && i < cat->n; i++) {
+        const CatItem *it = &cat->items[i];
+        const Record *rec = it->kind == KIND_PATCH ? app_record(app, it->slug) : NULL;
+        app->game_here[i] = resolve_game_here(it, t->items, t->n) || (rec && title_index(t, rec->title_id) >= 0);
+    }
+}
+
+void app_rebuild_list(App *app)
+{
+    u64 began = perf_now();
+    const Catalog *cat = &app->hub.catalog;
+    find_games(app);
+    int keep = app->list_n && app->sel < app->list_n ? app->list[app->sel] : -1;
+    free(app->list);
+    app->list = calloc(cat->n ? (size_t)cat->n : 1, sizeof *app->list);
+    app->list_n = app->states && app->game_here && app->list
+                      ? view_build(cat, app->states, app->game_here, &app->opts, app->list) : 0;
     app->sel = 0;
     for (int i = 0; i < app->list_n; i++)
         if (app->list[i] == keep)
             app->sel = i;
     if (app->scroll > app->sel)
         app->scroll = app->sel;
+    perf_since(PERF_LIST, began);
 }
 
 /* ---------------------------------------------------------------- checks (C1-C6) */
@@ -232,14 +279,6 @@ static void block(Checks *c, ErrorCode code, const char *detail)
         return; /* the first reason is the one to fix first */
     c->blocked = code;
     snprintf(c->blocked_detail, sizeof c->blocked_detail, "%s", detail ? detail : "");
-}
-
-static int title_index(const Titles *t, u64 tid)
-{
-    for (int i = 0; i < t->n; i++)
-        if (t->items[i].title_id == tid)
-            return i;
-    return -1;
 }
 
 bool app_waiting(const App *app, const Record *rec)
@@ -304,15 +343,13 @@ static void check_game_rows(App *app, Checks *c, const CatItem *it)
                  job_game_patching_on() ? "увімкнено" : "увімкнемо самі");
     }
 
-    char dir[64];
-    snprintf(dir, sizeof dir, ROOT "/luma/titles/%016llX", (unsigned long long)t->title_id);
-    if (!several && !is_ours(app, t->title_id) && fs_is_dir(dir))
+    if (!several && !is_ours(app, t->title_id) && probe_mod(t->title_id) == PROBE_YES)
         snprintf(row(c, MARK_WARN, "Інший мод гри")->value, sizeof r->value, "відкладемо його");
 }
 
 static void check_space(Checks *c, u64 need)
 {
-    u64 free_bytes = job_sd_free();
+    u64 free_bytes = probe_space();
     char a[24], b[24];
     size_text(a, sizeof a, need);
     size_text(b, sizeof b, free_bytes);
@@ -326,7 +363,7 @@ static void check_space(Checks *c, u64 need)
     }
 }
 
-void app_check(App *app)
+static void check_page(App *app)
 {
     Checks *c = &app->checks;
     memset(c, 0, sizeof *c);
@@ -416,6 +453,13 @@ void app_check(App *app)
     }
     check_game_rows(app, c, it);
     check_space(c, (u64)it->variants[c->variant].size * 3);
+}
+
+void app_check(App *app)
+{
+    u64 began = perf_now();
+    check_page(app);
+    perf_since(PERF_CHECK, began);
 }
 
 /* ---------------------------------------------------------------- jobs */
@@ -735,9 +779,12 @@ static void after_job(App *app)
     }
 
     if (job->kind != JOB_CHECK && job->kind != JOB_PROBE) { /* even a failed job may have changed what is installed */
+        probe_forget();
+        probe_space_again();
         load_records(app);
         if (job->item_kind == KIND_CIA || job->game_installed || job->remove_game)
             rescan_titles(app); /* a game came or went: the list of games follows */
+        refresh_states(app);
         app_rebuild_list(app);
     }
     if (job->kind == JOB_PROBE && job->error == ERR_NONE)
@@ -821,6 +868,8 @@ void app_reboot(App *app)
 void app_rescan(App *app)
 {
     rescan_titles(app);
+    if (app->opts.kinds == KINDS_MY_GAMES)
+        app_rebuild_list(app);
     app_check(app);
 }
 
@@ -875,12 +924,21 @@ static void follow_sel(App *app, const char *slug)
             app->sel = i;
 }
 
+/* A translation's page is on screen, or under the Help opened from it. */
+static bool page_open(const App *app)
+{
+    ScreenId s = app->screen == SCREEN_HELP || app->screen == SCREEN_LOG ? app->back : app->screen;
+    return s != SCREEN_SPLASH && s != SCREEN_CHECK && s != SCREEN_MESSAGE && s != SCREEN_CATALOG && s != SCREEN_FILTER;
+}
+
 /* After a refresh the entries may sit elsewhere: follow the open one by its slug. */
 static void follow_page(App *app, const char *slug)
 {
     for (int i = 0; i < app->hub.catalog.n; i++) {
         if (!strcmp(app->hub.catalog.items[i].slug, slug)) {
             app->page = i;
+            if (!page_open(app)) /* opening one checks it: the card and the system are slow to ask */
+                return;
             app_check(app);
             shots_want(&app->hub.catalog.items[i]); /* a new catalog may name other pictures */
             return;
@@ -892,13 +950,22 @@ static void follow_page(App *app, const char *slug)
 
 void app_update(App *app, const Input *raw)
 {
+    u64 began = perf_now();
     char slug[64] = "", sel_slug[64] = "";
     if (app->page < app->hub.catalog.n)
         snprintf(slug, sizeof slug, "%s", app->hub.catalog.items[app->page].slug);
     if (app->sel < app->list_n)
         snprintf(sel_slug, sizeof sel_slug, "%s", app->hub.catalog.items[app->list[app->sel]].slug);
     int titles_gen = app->hub.titles_gen;
-    if (hub_poll(&app->hub)) {
+    static int answers;
+    if (answers != probe_gen()) { /* the free space, or the page's game has another mod */
+        answers = probe_gen();
+        if (app->screen == SCREEN_DETAILS)
+            app_check(app);
+    }
+    bool catalog_came = hub_poll(&app->hub), titles_came = titles_gen != app->hub.titles_gen;
+    if (catalog_came) {
+        refresh_states(app);
         app_rebuild_list(app);
         if (sel_slug[0])
             follow_sel(app, sel_slug);
@@ -907,11 +974,21 @@ void app_update(App *app, const Input *raw)
         if (app->screen == SCREEN_CATALOG && app->focus >= TAB_COUNT)
             screens[SCREEN_CATALOG]->enter(app); /* the offline bar went: the rows moved up */
     }
-    if (titles_gen != app->hub.titles_gen) { /* the games came, or their names did */
-        app_check(app);
+    if (titles_came && !titles_gen) /* once the games are found: the card is busy before that */
+        probe_space_again();
+    if (titles_came) { /* the games came, or their names did */
+        if (app->opts.kinds == KINDS_MY_GAMES) {
+            app_rebuild_list(app);
+            if (app->screen == SCREEN_CATALOG && app->focus >= TAB_COUNT)
+                screens[SCREEN_CATALOG]->enter(app);
+        }
+        if (page_open(app))
+            app_check(app);
         if (app->screen == SCREEN_PICK)
             screens[SCREEN_PICK]->enter(app);
     }
+    if (catalog_came || titles_came)
+        perf_since(PERF_ARRIVE, began);
     if (app->job_active && job_poll(&app->job))
         after_job(app);
 

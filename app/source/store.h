@@ -17,5 +17,7 @@ void store_catalog_time(char *out, size_t size);
 
 /* Where an image with this sha256 lives in the cache. */
 void store_image_path(char *out, size_t size, const char *sha256);
+/* And the same image as tiles for the GPU. */
+void store_tex_path(char *out, size_t size, const char *sha256);
 
 #endif

@@ -97,6 +97,7 @@ typedef struct {
     Hub hub;
     ViewOpts opts;
     ItemState *states;  /* one per catalog entry */
+    bool *game_here;    /* one per catalog entry: the patch's game is on the console */
     int *list;          /* catalog indices the current tab shows */
     int list_n;
     int sel;            /* the highlighted row in `list` */

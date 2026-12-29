@@ -8,6 +8,7 @@
 #include "core/fsutil.h"
 #include "core/sha256.h"
 #include "hublog.h"
+#include "image.h"
 #include "paths.h"
 #include "store.h"
 
@@ -19,6 +20,7 @@
 typedef struct {
     char key[112];
     char sha[65];
+    bool here;          /* on the card, or tried and not to be had this time */
 } Wanted;
 
 static void to_hex(const uint8_t digest[32], char out[65])
@@ -68,12 +70,72 @@ static bool load_cached(Catalog *cat)
 /* Gives the screens a catalog; they take one at a time (hub_poll). */
 static void hand_over(Hub *hub, const Catalog *cat)
 {
+    Installed on_card = {0};
+    installed_read(&on_card, cat); /* here: the system can take a second to answer */
     while (hub->has_incoming && !hub->stop)
         svcSleepThread(10 * 1000 * 1000);
     if (hub->has_incoming) /* leaving: hub_poll() runs no more until this thread is joined */
         catalog_free(&hub->incoming);
+    installed_free(&hub->incoming_installed);
     hub->incoming = *cat;
+    hub->incoming_installed = on_card;
     hub->has_incoming = true;
+}
+
+typedef struct {
+    Wanted *list;
+    int n;
+} WantedList;
+
+static void mark_here(const char *name, void *ctx)
+{
+    WantedList *w = ctx;
+    if (strlen(name) != 68 || strcmp(name + 64, ".png"))
+        return;
+    for (int i = 0; i < w->n; i++)
+        if (!strncmp(w->list[i].sha, name, 64))
+            w->list[i].here = true;
+}
+
+/* The catalog's pictures, all the icons before the banners, copied: the catalog is the screens' once
+ * handed over. Those on the card start loading. */
+static int list_images(const Catalog *cat, Wanted *out)
+{
+    WantedList w = {out, 0};
+    for (int banners = 0; banners < 2; banners++) {
+        for (int i = 0; i < cat->n && w.n < MAX_IMAGES; i++) {
+            const CatFile *f = banners ? &cat->items[i].banner : &cat->items[i].icon;
+            if (!f->present)
+                continue;
+            Wanted *one = &out[w.n++];
+            snprintf(one->key, sizeof one->key, "%s", f->key);
+            snprintf(one->sha, sizeof one->sha, "%s", f->sha256);
+            one->here = false;
+        }
+    }
+    fs_list(IMAGE_CACHE, mark_here, &w); /* once, not a look for each file */
+    for (int i = 0; i < w.n; i++)
+        if (out[i].here)
+            image_warm(out[i].sha);
+    return w.n;
+}
+
+/* The next picture to download: one the screen is waiting for, else in the list's order. */
+static Wanted *next_image(Wanted *list, int n)
+{
+    char absent[8][65];
+    int n_absent = image_absent(absent, 8);
+    Wanted *first = NULL;
+    for (int i = 0; i < n; i++) {
+        if (list[i].here)
+            continue;
+        if (!first)
+            first = &list[i];
+        for (int a = 0; a < n_absent; a++)
+            if (!strcmp(list[i].sha, absent[a]))
+                return &list[i];
+    }
+    return first;
 }
 
 static void load(void *arg)
@@ -87,9 +149,11 @@ static void load(void *arg)
 
     /* At start, the copy on the card opens the catalog at once; the Worker's answer replaces it
      * when it comes (the bar says it is updating meanwhile). */
+    static Wanted wanted[MAX_IMAGES];
     bool cached = false;
     if (!hub->loaded_once && load_cached(&cat)) {
         store_catalog_time(hub->fetched_at, sizeof hub->fetched_at);
+        list_images(&cat, wanted);
         hand_over(hub, &cat);
         cached = true;
         hub->early = true;
@@ -123,23 +187,14 @@ static void load(void *arg)
     }
     store_catalog_time(hub->fetched_at, sizeof hub->fetched_at);
 
-    /* What to download next, copied: the catalog is the screens' once handed over. */
-    static Wanted wanted[MAX_IMAGES];
-    int n = 0;
+    int n = 0, left = 0;
     if (state == LOAD_ONLINE) {
-        for (int i = 0; i < cat.n && n + 2 <= MAX_IMAGES; i++) {
-            const CatFile *files[] = {&cat.items[i].icon, &cat.items[i].banner};
-            for (int f = 0; f < 2; f++) {
-                if (!files[f]->present)
-                    continue;
-                snprintf(wanted[n].key, sizeof wanted[n].key, "%s", files[f]->key);
-                snprintf(wanted[n].sha, sizeof wanted[n].sha, "%s", files[f]->sha256);
-                n++;
-            }
-        }
+        n = list_images(&cat, wanted);
         hand_over(hub, &cat);
     }
-    hub->images_left = n;
+    for (int i = 0; i < n; i++)
+        left += !wanted[i].here;
+    hub->images_left = left;
     hub->loaded_once = true;
     hub->state = state;
 
@@ -151,9 +206,11 @@ static void load(void *arg)
     hub->has_titles = true;
     u64 scanned = osGetTime();
 
-    for (int i = 0; i < n && !hub->stop; i++) {
-        hub_fetch_image(wanted[i].key, wanted[i].sha);
-        hub->images_left = n - i - 1;
+    for (Wanted *w; !hub->stop && (w = next_image(wanted, n));) {
+        if (hub_fetch_image(w->key, w->sha))
+            image_arrived(w->sha);
+        w->here = true;
+        hub->images_left = --left;
     }
 
     while (hub->has_titles && !hub->stop) /* the screens take the first pass first */
@@ -191,8 +248,8 @@ void hub_start(Hub *hub)
     hub->scanning = true;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    /* below the screens, so drawing never waits on the network */
-    hub->thread = threadCreate(load, hub, 0x8000, prio + 1, -2, false);
+    /* below the screens and the image thread: neither waits on the network, a sha256 or the games' names */
+    hub->thread = threadCreate(load, hub, 0x8000, prio + 2, -2, false);
     if (!hub->thread)
         load(hub);
 }
@@ -212,6 +269,9 @@ bool hub_poll(Hub *hub)
     catalog_free(&hub->catalog);
     hub->catalog = hub->incoming;
     memset(&hub->incoming, 0, sizeof hub->incoming);
+    installed_free(&hub->installed);
+    hub->installed = hub->incoming_installed;
+    memset(&hub->incoming_installed, 0, sizeof hub->incoming_installed);
     hub->has_incoming = false;
     return true;
 }
@@ -227,4 +287,6 @@ void hub_exit(Hub *hub)
     catalog_free(&hub->catalog);
     titles_free(&hub->titles);
     titles_free(&hub->incoming_titles);
+    installed_free(&hub->installed);
+    installed_free(&hub->incoming_installed);
 }

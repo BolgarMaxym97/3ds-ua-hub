@@ -10,6 +10,8 @@
 #include "app.h"
 #include "image.h"
 #include "net.h"
+#include "perf.h"
+#include "probe.h"
 #include "ui.h"
 
 /* Linear memory for the screens; the rest of the 64 MB region stays heap, for downloads. */
@@ -94,8 +96,10 @@ int main(void)
     C3D_RenderTarget *bottom = screen_target(GFX_BOTTOM, BOTTOM_W);
 
     static App app;
+    perf_init();
     net_init();
     image_init();
+    probe_init();
     bool ready = top && bottom && ui_init();
     app_init(&app);
 
@@ -103,6 +107,7 @@ int main(void)
     bool touching = false, dragged = false;
     touchPosition first = {0, 0}, last = {0, 0};
     while (ready && aptMainLoop() && !app.quit) {
+        u64 began = perf_now();
         hidScanInput();
         Input in = {.down = hidKeysDown(), .held = hidKeysHeld()};
         if (hidKeysHeld() & KEY_TOUCH) {
@@ -130,7 +135,9 @@ int main(void)
 
         ui_frame_begin();
         image_frame();
+        u64 waiting = perf_now();
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        began += perf_now() - waiting; /* for the display and the GPU: not work */
         C2D_TargetClear(top, COL_BG);
         scene_begin(top, TOP_W);
         app_draw_top(&app);
@@ -138,9 +145,13 @@ int main(void)
         scene_begin(bottom, BOTTOM_W);
         app_draw_bottom(&app);
         C3D_FrameEnd(0);
+        perf_since(PERF_CPU, began);
+        perf_ms(PERF_GPU, C3D_GetDrawingTime());
+        perf_report();
     }
 
     app_exit(&app);
+    probe_exit();
     image_exit();
     ui_exit();
     net_exit();

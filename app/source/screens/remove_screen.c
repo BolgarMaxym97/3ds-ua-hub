@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../core/fsutil.h"
+#include "../probe.h"
 #include "../ui.h"
 #include "common.h"
 
@@ -95,10 +95,9 @@ static void draw_top(const App *app)
                      "Хочете зберегти прогрес? Спершу зробіть копію збережень через Checkpoint або JKSM.");
         return;
     }
-    char backup[64];
-    snprintf(backup, sizeof backup, "sdmc:" HUB_SUBDIR "/backup/%016llX", rec ? (unsigned long long)rec->title_id : 0ull);
+    ProbeAnswer backup = rec ? probe_backup(rec->title_id) : PROBE_NO;
     const char *rows[] = {"Файли перекладу", "видаляться", "Мод, який ми відклали",
-                          rec && fs_is_dir(backup) ? "повернеться" : "не було",
+                          backup == PROBE_YES ? "повернеться" : backup == PROBE_NO ? "не було" : "перевіряю…",
                           "Гра й збереження", "не зачіпаються", "Налаштування Luma", "не змінюються"};
     if (has_game(app)) {
         rows[4] = "Гра з каталогу Hub";

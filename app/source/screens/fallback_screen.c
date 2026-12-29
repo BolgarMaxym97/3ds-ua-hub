@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../probe.h"
 #include "../ui.h"
 #include "common.h"
 
@@ -33,7 +34,7 @@ static u64 needed(const App *app)
 
 static bool room(const App *app)
 {
-    u64 free_bytes = job_sd_free();
+    u64 free_bytes = probe_space();
     return !free_bytes || free_bytes >= needed(app);
 }
 
@@ -126,8 +127,10 @@ static void draw_bottom(const App *app)
     }
     char need[16], have[24];
     format_size(need, sizeof need, (u32)(needed(app) > 0xFFFFFFFFull ? 0xFFFFFFFFull : needed(app)));
-    u64 free_bytes = job_sd_free();
-    if (free_bytes >= 0xFFFFFFFFull)
+    u64 free_bytes = probe_space();
+    if (!free_bytes)
+        snprintf(have, sizeof have, "?");
+    else if (free_bytes >= 0xFFFFFFFFull)
         snprintf(have, sizeof have, "%llu ГБ", (unsigned long long)(free_bytes >> 30));
     else
         format_size(have, sizeof have, (u32)free_bytes);

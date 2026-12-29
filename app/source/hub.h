@@ -29,6 +29,7 @@ typedef struct {
     char need_app[16];          /* LOAD_TOO_NEW: the app version the new catalog asks for, if it says */
     volatile int images_left;   /* banners and icons still downloading */
     Titles titles;              /* the games on the console: swapped in by hub_poll() */
+    Installed installed;        /* what is on the SD card, read with `catalog`; swapped in with it */
     volatile bool titles_ready;
     volatile bool scanning;     /* the thread is reading the games on the console */
     int titles_gen;             /* counts the swaps of `titles`: the screens re-check on a change */
@@ -38,6 +39,7 @@ typedef struct {
     Thread thread;
     volatile bool stop;         /* leaving the app: skip the images still to come */
     Catalog incoming;           /* the thread's result, until hub_poll() takes it */
+    Installed incoming_installed;
     volatile bool has_incoming;
     Titles incoming_titles;
     volatile bool has_titles;

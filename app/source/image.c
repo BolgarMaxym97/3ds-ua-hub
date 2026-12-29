@@ -6,6 +6,9 @@
 #include <string.h>
 
 #include "core/fsutil.h"
+#include "core/texfile.h"
+#include "paths.h"
+#include "perf.h"
 #include "store.h"
 
 #pragma GCC diagnostic push
@@ -22,14 +25,22 @@
 #pragma GCC diagnostic pop
 
 /* Room for a screen of icons, a few banners and a screenshot with its thumbnails. */
-#define SLOTS 32
+#define SLOTS 48
 #define MAX_SIDE 512 /* banners are 400 wide, screenshots 400x480; anything larger is refused, not scaled */
 #define THUMB_STEP 4 /* a screenshot's thumbnail: 400x480 -> 100x120 */
 /* Textures live in the 8 MB of linear memory, about 2.8 MB of which the screens leave free: a
- * banner takes 256 KB, a screenshot 1 MB. Past this the least recently drawn go. */
+ * banner takes 128 KB, a screenshot 1 MB. Past this the least recently drawn go. */
 #define TEX_BUDGET (2048 * 1024)
 #define JOBS 8 /* decodes waiting; past that the oldest request is dropped (scrolled past) */
+#define DONE_MAX (JOBS + 1) /* and the one under way */
 #define FILE_MAX (1024 * 1024)
+/* Icons and banners as tiles in the main heap (~50 MB): a row scrolled to is a copy away, not a
+ * read from the card. About 100 KB for a translation: room for some 120, the rest come and go. */
+#define MEM_BUDGET (12 * 1024 * 1024)
+#define MEM_MAX 1024
+#define ICON_BYTES (32 * 1024) /* up to this it is an icon: the last to go */
+#define WARM_MAX 1024
+#define ABSENT_MAX 8
 
 typedef enum { MODE_PLAIN, MODE_THUMB, MODE_SHOT } Mode;
 
@@ -40,6 +51,9 @@ typedef struct {
     bool missing;       /* not on the card yet (still downloading): asked again at `retry_at` */
     u32 retry_at;       /* a frame number */
     u32 last_used;
+    u32 seen;           /* the frame it was last asked for */
+    u64 blank_since;    /* HUB_PERF: drawn as a placeholder from this tick; 0: not */
+    u32 blank_frame;    /* HUB_PERF: and last so in this frame */
     u32 bytes;          /* of its texture */
     C3D_Tex tex;
     Tex3DS_SubTexture sub;
@@ -56,13 +70,22 @@ typedef struct {
 
 typedef struct {
     char key[68];
-    u32 *tiled;         /* NULL: the file is not a picture this can show... */
+    TexData tex;        /* no data: the file is not a picture this can show... */
     bool missing;       /* ...or not there at all */
-    u16 w, h, tw, th;
 } Done;
+
+/* The tiles kept in memory; only the screens' thread touches them. */
+typedef struct {
+    char sha[65];
+    TexData tex;
+    u32 last_used;
+} Kept;
 
 static Slot slots[SLOTS];
 static u32 clock_tick, tex_bytes, frame;
+static Kept kept[MEM_MAX];
+static int n_kept;
+static u32 kept_bytes;
 
 static LightLock lock;
 static LightEvent wake;
@@ -70,8 +93,14 @@ static Thread worker;
 static volatile bool quit;
 static Job jobs[JOBS];   /* newest last: the image on screen now goes first */
 static int n_jobs;
-static Done done[JOBS];
+static Done done[DONE_MAX];
 static int n_done;
+static char warm[WARM_MAX][65]; /* a ring: files on the card to load while nothing else is asked for */
+static int warm_at, n_warm;
+static char arrived[ABSENT_MAX][65]; /* just downloaded: whoever waits for them asks again */
+static int n_arrived;
+static char absent[ABSENT_MAX][65];  /* on screen and not on the card */
+static int n_absent;
 
 static u32 pow2(u32 v)
 {
@@ -79,23 +108,6 @@ static u32 pow2(u32 v)
     while (p < v)
         p <<= 1;
     return p;
-}
-
-/* RGBA rows into the GPU's 8x8 Morton-tiled RGBA8 (stored A, B, G, R), tw x th. */
-static u32 *tile(const u8 *px, int w, int h, u32 tw, u32 th)
-{
-    u32 *dst = calloc(tw * th, 4);
-    if (!dst)
-        return NULL;
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-            const u8 *p = px + (y * w + x) * 4;
-            u32 at = (((y >> 3) * (tw >> 3) + (x >> 3)) << 6) +
-                     ((x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3));
-            dst[at] = (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
-        }
-    }
-    return dst;
 }
 
 /* A box average of THUMB_STEP x THUMB_STEP pixels: scaled by the GPU alone, the text in the
@@ -136,38 +148,75 @@ static u8 *read_file(const char *path, int *len)
     return buf;
 }
 
-static Done decode(const Job *job)
+/* The PNG, as tiles; a thumbnail shrunk first. */
+static bool from_png(const Job *job, TexData *out, bool *missing)
 {
-    Done d = {0};
-    snprintf(d.key, sizeof d.key, "%s", job->key);
     char path[160];
     store_image_path(path, sizeof path, job->sha);
     int len, w, h, n;
+    u64 t = perf_now();
     u8 *file = read_file(path, &len);
-    d.missing = !file && !fs_exists(path);
+    if (file)
+        perf_since(PERF_READ, t);
+    *missing = !file && !fs_exists(path);
+    t = perf_now();
     u8 *px = file ? stbi_load_from_memory(file, len, &w, &h, &n, 4) : NULL;
     free(file);
     if (!px || w > MAX_SIDE || h > MAX_SIDE) {
         stbi_image_free(px);
-        return d;
+        return false;
     }
     if (job->mode == MODE_THUMB) {
         u8 *small = shrink(px, w, h, &w, &h);
         stbi_image_free(px);
         px = small;
         if (!px)
-            return d;
+            return false;
     }
-    d.w = (u16)w;
-    d.h = (u16)h;
-    d.tw = (u16)pow2((u32)w);
-    d.th = (u16)pow2((u32)h);
-    d.tiled = tile(px, w, h, d.tw, d.th);
+    perf_since(PERF_DECODE, t);
+    t = perf_now();
+    bool ok = tex_from_rgba(out, px, w, h, job->mode == MODE_PLAIN);
     if (job->mode == MODE_THUMB)
         free(px);
     else
         stbi_image_free(px);
-    return d;
+    perf_since(PERF_TILE, t);
+    return ok;
+}
+
+static void hand_over(Done *d)
+{
+    LightLock_Lock(&lock);
+    if (n_done < DONE_MAX)
+        done[n_done++] = *d;
+    else
+        tex_free(&d->tex);
+    LightLock_Unlock(&lock);
+}
+
+/* An icon or a banner comes from its file of tiles; the first time from the PNG, and that file is
+ * made. A screenshot is always read from its PNG. */
+static void decode(const Job *job)
+{
+    static u8 scratch[TEX_HEADER + 400 * 120 * 4]; /* a banner with transparency, the largest kept */
+    Done d = {0};
+    snprintf(d.key, sizeof d.key, "%s", job->key);
+    char path[160];
+    store_tex_path(path, sizeof path, job->sha);
+    u64 t = perf_now();
+    if (job->mode == MODE_PLAIN && tex_load(&d.tex, path, job->sha, scratch, sizeof scratch)) {
+        perf_since(PERF_READ, t);
+        hand_over(&d);
+        return;
+    }
+    size_t len = 0;
+    u8 *file = NULL;
+    if (from_png(job, &d.tex, &d.missing) && job->mode == MODE_PLAIN && TEX_HEADER + d.tex.size <= sizeof scratch)
+        file = tex_pack(&d.tex, job->sha, &len);
+    hand_over(&d); /* the screen first, the card after */
+    if (file)
+        tex_write(path, file, len);
+    free(file);
 }
 
 /* Below the screens: it decodes while they wait for the display. */
@@ -184,13 +233,7 @@ static void work(void *arg)
             }
             Job job = jobs[--n_jobs];
             LightLock_Unlock(&lock);
-            Done d = decode(&job);
-            LightLock_Lock(&lock);
-            if (n_done < JOBS)
-                done[n_done++] = d;
-            else
-                free(d.tiled); /* the screens never took it: asked again, it comes again */
-            LightLock_Unlock(&lock);
+            decode(&job);
         }
     }
 }
@@ -200,6 +243,7 @@ void image_init(void)
     memset(slots, 0, sizeof slots);
     LightLock_Init(&lock);
     LightEvent_Init(&wake, RESET_ONESHOT);
+    fs_make_parents(TEX_CACHE "/x");
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     worker = threadCreate(work, NULL, 0x10000, prio + 1, -2, false);
@@ -224,8 +268,11 @@ void image_exit(void)
         worker = NULL;
     }
     for (int i = 0; i < n_done; i++)
-        free(done[i].tiled);
+        tex_free(&done[i].tex);
     n_done = n_jobs = 0;
+    for (int i = 0; i < n_kept; i++)
+        tex_free(&kept[i].tex);
+    n_kept = 0;
     for (int i = 0; i < SLOTS; i++)
         release(&slots[i]);
 }
@@ -272,35 +319,98 @@ static Slot *take(const char *key)
     return s;
 }
 
-/* Tiled pixels into the slot's texture, making room within the budget. */
-static bool upload(Slot *s, const u32 *tiled, int w, int h, int tw, int th)
+/* The picture into the slot's texture, making room within the budget. */
+static bool upload(Slot *s, const TexData *t)
 {
-    u32 need = (u32)tw * th * 4;
+    u32 tw = pow2(t->w), th = pow2(t->h), need = tw * th * (t->format == TEX_RGB565 ? 2 : 4);
     while (tex_bytes + need > TEX_BUDGET && evict(s))
         ;
     bool ok;
-    while (!(ok = C3D_TexInit(&s->tex, tw, th, GPU_RGBA8)) && evict(s))
+    while (!(ok = C3D_TexInit(&s->tex, (u16)tw, (u16)th, t->format == TEX_RGB565 ? GPU_RGB565 : GPU_RGBA8)) && evict(s))
         ;
     if (!ok)
         return false;
-    memcpy(s->tex.data, tiled, need);
+    tex_place(t, s->tex.data, tw, th);
     C3D_TexFlush(&s->tex);
     C3D_TexSetFilter(&s->tex, GPU_LINEAR, GPU_LINEAR);
-    s->sub = (Tex3DS_SubTexture){(u16)w, (u16)h, 0.0f, 1.0f, (float)w / tw, 1.0f - (float)h / th};
+    s->sub = (Tex3DS_SubTexture){t->w, t->h, 0.0f, 1.0f, (float)t->w / tw, 1.0f - (float)t->h / th};
     s->img = (C2D_Image){&s->tex, &s->sub};
     s->bytes = need;
     tex_bytes += need;
     return true;
 }
 
+static Kept *find_kept(const char *sha)
+{
+    for (int i = 0; i < n_kept; i++)
+        if (!strcmp(kept[i].sha, sha))
+            return &kept[i];
+    return NULL;
+}
+
+/* Takes the tiles over. Past the budget the least recently drawn go, banners before icons. */
+static void keep(const char *sha, TexData *t)
+{
+    if (find_kept(sha)) {
+        tex_free(t);
+        return;
+    }
+    while (n_kept && (n_kept == MEM_MAX || kept_bytes + t->size > MEM_BUDGET)) {
+        Kept *out = &kept[0];
+        for (int i = 1; i < n_kept; i++) {
+            bool icon = kept[i].tex.size <= ICON_BYTES, out_icon = out->tex.size <= ICON_BYTES;
+            if (icon != out_icon ? out_icon : kept[i].last_used < out->last_used)
+                out = &kept[i];
+        }
+        kept_bytes -= out->tex.size;
+        tex_free(&out->tex);
+        *out = kept[--n_kept];
+    }
+    Kept *k = &kept[n_kept++];
+    snprintf(k->sha, sizeof k->sha, "%.64s", sha);
+    k->tex = *t;
+    k->last_used = clock_tick;
+    kept_bytes += t->size;
+}
+
+static void push(const char *key, const char *sha, Mode mode);
+
+/* One more file into memory when the image thread has nothing to do. */
+static void warm_next(void)
+{
+    char sha[65];
+    for (;;) {
+        LightLock_Lock(&lock);
+        bool any = !n_jobs && n_warm && kept_bytes < MEM_BUDGET - 512 * 1024;
+        if (any) {
+            memcpy(sha, warm[warm_at], sizeof sha);
+            warm_at = (warm_at + 1) % WARM_MAX;
+            n_warm--;
+        }
+        LightLock_Unlock(&lock);
+        if (!any)
+            return;
+        if (find_kept(sha) || find(sha))
+            continue; /* here already, or on its way */
+        push(sha, sha, MODE_PLAIN);
+        return;
+    }
+}
+
 void image_frame(void)
 {
     frame++;
-    Done d[JOBS];
+    Done d[DONE_MAX];
+    char come[ABSENT_MAX][65];
     LightLock_Lock(&lock);
-    int n = n_done;
+    int n = n_done, n_come = n_arrived;
     memcpy(d, done, sizeof *d * n);
-    n_done = 0;
+    memcpy(come, arrived, sizeof *come * n_come);
+    n_done = n_arrived = 0;
+    n_absent = 0;
+    for (int i = 0; i < SLOTS && n_absent < ABSENT_MAX; i++) /* the frame before this one drew them */
+        if (slots[i].used && slots[i].missing && slots[i].seen + 1 == frame)
+            snprintf(absent[n_absent++], sizeof *absent, "%.64s", slots[i].key);
     LightLock_Unlock(&lock);
     for (int i = 0; i < n; i++) {
         Slot *s = find(d[i].key);
@@ -308,10 +418,53 @@ void image_frame(void)
             s->pending = false;
             s->missing = d[i].missing;
             s->retry_at = frame + 60;
-            s->failed = !s->missing && (!d[i].tiled || !upload(s, d[i].tiled, d[i].w, d[i].h, d[i].tw, d[i].th));
+            s->failed = !s->missing && (!d[i].tex.data || !upload(s, &d[i].tex));
         }
-        free(d[i].tiled);
+        if (d[i].tex.data && d[i].key[1] != ':')
+            keep(d[i].key, &d[i].tex);
+        else
+            tex_free(&d[i].tex);
     }
+    for (int i = 0; i < n_come; i++) {
+        Slot *s = find(come[i]);
+        if (s && s->missing)
+            s->retry_at = frame;
+    }
+    warm_next();
+}
+
+static void add_warm(const char *sha) /* under the lock */
+{
+    for (int i = 0; i < n_warm; i++)
+        if (!strcmp(warm[(warm_at + i) % WARM_MAX], sha))
+            return;
+    if (n_warm < WARM_MAX)
+        snprintf(warm[(warm_at + n_warm++) % WARM_MAX], sizeof *warm, "%s", sha);
+}
+
+void image_warm(const char *sha)
+{
+    LightLock_Lock(&lock);
+    add_warm(sha);
+    LightLock_Unlock(&lock);
+}
+
+void image_arrived(const char *sha)
+{
+    LightLock_Lock(&lock);
+    if (n_arrived < ABSENT_MAX) /* else its slot asks again by itself, within a second */
+        snprintf(arrived[n_arrived++], sizeof *arrived, "%s", sha);
+    add_warm(sha);
+    LightLock_Unlock(&lock);
+}
+
+int image_absent(char (*out)[65], int max)
+{
+    LightLock_Lock(&lock);
+    int n = n_absent < max ? n_absent : max;
+    memcpy(out, absent, sizeof *out * n);
+    LightLock_Unlock(&lock);
+    return n;
 }
 
 static void push(const char *key, const char *sha, Mode mode)
@@ -322,6 +475,8 @@ static void push(const char *key, const char *sha, Mode mode)
         Slot *s = find(jobs[0].key);
         if (s && s->pending)
             memset(s, 0, sizeof *s);
+        else if (jobs[0].mode == MODE_PLAIN)
+            add_warm(jobs[0].sha); /* nobody waited for it: later */
         memmove(jobs, jobs + 1, sizeof *jobs * (JOBS - 1));
         n_jobs--;
     }
@@ -340,6 +495,8 @@ static const C2D_Image *get(const char *sha, Mode mode)
     char key[68];
     snprintf(key, sizeof key, "%s%s", mode == MODE_THUMB ? "t:" : mode == MODE_SHOT ? "s:" : "", sha);
     Slot *s = find(key);
+    if (s)
+        s->seen = frame;
     if (s && s->missing && (s32)(frame - s->retry_at) >= 0) { /* downloaded by now? */
         s->missing = false;
         s->pending = true;
@@ -358,6 +515,13 @@ static const C2D_Image *get(const char *sha, Mode mode)
             if (slots[i].used && !strncmp(slots[i].key, "s:", 2))
                 release(&slots[i]);
     s = take(key);
+    s->seen = frame;
+    Kept *k = mode == MODE_PLAIN ? find_kept(sha) : NULL;
+    if (k) {
+        k->last_used = clock_tick;
+        s->failed = !upload(s, &k->tex);
+        return s->failed ? NULL : &s->img;
+    }
     s->pending = true;
     push(key, sha, mode);
     return NULL;
@@ -365,12 +529,27 @@ static const C2D_Image *get(const char *sha, Mode mode)
 
 const C2D_Image *image_get(const char *sha)
 {
-    return get(sha, MODE_PLAIN);
+    const C2D_Image *img = get(sha, MODE_PLAIN);
+#ifdef HUB_PERF
+    Slot *s = sha ? find(sha) : NULL;
+    if (s && s->blank_since && frame - s->blank_frame > 1)
+        s->blank_since = 0; /* it was off the screen meanwhile */
+    if (s && !img) {
+        if (!s->blank_since)
+            s->blank_since = perf_now();
+        s->blank_frame = frame;
+    } else if (s && s->blank_since) {
+        perf_since(s->sub.width > 100 ? PERF_WAIT_BANNER : PERF_WAIT_ICON, s->blank_since);
+        s->blank_since = 0;
+    }
+#endif
+    return img;
 }
 
 void image_prefetch(const char *sha)
 {
-    get(sha, MODE_PLAIN);
+    if (!find_kept(sha)) /* in memory it is ready enough */
+        get(sha, MODE_PLAIN);
 }
 
 const C2D_Image *image_get_shot(const char *sha)
@@ -391,10 +570,9 @@ const C2D_Image *image_get_pixels(const char *key, const u8 *rgba, int w, int h)
         return s->failed ? NULL : &s->img;
     }
     s = take(key);
-    u32 tw = pow2((u32)w), th = pow2((u32)h);
-    u32 *tiled = rgba ? tile(rgba, w, h, tw, th) : NULL;
-    s->failed = !tiled || !upload(s, tiled, w, h, (int)tw, (int)th);
-    free(tiled);
+    TexData t = {0};
+    s->failed = !rgba || !tex_from_rgba(&t, rgba, w, h, false) || !upload(s, &t);
+    tex_free(&t);
     return s->failed ? NULL : &s->img;
 }
 
