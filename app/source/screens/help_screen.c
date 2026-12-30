@@ -1,5 +1,6 @@
 /* H1: about the app - what to send when something does not work (the install ID, the console),
- * the statistics switch, refreshing the catalog and the log. */
+ * the statistics switch, refreshing the catalog and the log, and
+ * the Hub's own update. */
 #include <stdio.h>
 #include <string.h>
 
@@ -11,13 +12,17 @@ static const Rect stats_card = {14, 10, BOTTOM_W - 28, 72};
 static const Rect refresh_button = {14, 100, (BOTTOM_W - 28 - 10) / 2, 44};
 static const Rect log_button = {14 + (BOTTOM_W - 28 - 10) / 2 + 10, 100, (BOTTOM_W - 28 - 10) / 2, 44};
 
+static const Rect update_button = {14, 156, BOTTOM_W - 28, 40};
+
 static int targets(const App *app, Target *out)
 {
-    (void)app;
     out[0] = (Target){stats_card, 10};
     out[1] = (Target){refresh_button, 11};
     out[2] = (Target){log_button, 11};
-    return 3;
+    if (!app_release(app))
+        return 3;
+    out[3] = (Target){update_button, 11};
+    return 4;
 }
 
 static void update(App *app, const Input *in)
@@ -35,6 +40,8 @@ static void update(App *app, const Input *in)
         app_go(app, SCREEN_SPLASH);
     } else if (rect_hit(log_button, in->tap_x, in->tap_y)) {
         app_go(app, SCREEN_LOG);
+    } else if (app_release(app) && rect_hit(update_button, in->tap_x, in->tap_y)) {
+        app_open_update(app);
     }
 }
 
@@ -85,8 +92,16 @@ static void draw_bottom(const App *app)
     ui_text_wrap(stats_card.x + 12, stats_card.y + 31, stats_card.w - 24, 10.5f, FONT_BOLD, COL_MUTED,
                  "Що встановлено, версії, помилки й етап. Без IP, імені, Friend Code.");
 
-    draw_button(refresh_button, app->hub.state == LOAD_RUNNING ? BTN_DISABLED : BTN_SECONDARY, ICON_UPDATE, "Оновити", 12);
-    draw_button(log_button, BTN_SECONDARY, ICON_LIST, "Журнал", 12);
+    draw_button(refresh_button, app->hub.state == LOAD_RUNNING ? BTN_DISABLED : BTN_SECONDARY, ICON_UPDATE, "Оновити каталог", 11);
+    draw_button(log_button, BTN_SECONDARY, ICON_LIST, "Журнал", 11);
+    const CatRelease *r = app_release(app);
+    if (r) {
+        char label[48];
+        snprintf(label, sizeof label, "Оновити Hub до v%s", r->version);
+        draw_button(update_button, BTN_PRIMARY, ICON_DOWNLOAD, label, 13);
+    } else if (app->hub.state == LOAD_ONLINE) {
+        ui_text_center(BOTTOM_W / 2, 168, 10.5f, FONT_BOLD, COL_MUTED, "У вас найновіша версія Hub");
+    }
     static const char *const hints[] = {"A", "Вибрати", "B", "До каталогу", "START", "Вийти", NULL};
     draw_hints(hints);
 }

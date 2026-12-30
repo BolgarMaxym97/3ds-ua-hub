@@ -82,6 +82,15 @@ static void hand_over(Hub *hub, const Catalog *cat)
     hub->has_incoming = true;
 }
 
+/* The same for the app's own release, which also comes with a catalog this app cannot read. */
+static void hand_release(Hub *hub, const CatRelease *release)
+{
+    while (hub->has_release && !hub->stop)
+        svcSleepThread(10 * 1000 * 1000);
+    hub->incoming_release = *release;
+    hub->has_release = true;
+}
+
 typedef struct {
     Wanted *list;
     int n;
@@ -154,6 +163,7 @@ static void load(void *arg)
     if (!hub->loaded_once && load_cached(&cat)) {
         store_catalog_time(hub->fetched_at, sizeof hub->fetched_at);
         list_images(&cat, wanted);
+        hand_release(hub, &cat.release);
         hand_over(hub, &cat);
         cached = true;
         hub->early = true;
@@ -164,6 +174,8 @@ static void load(void *arg)
     u64 fetched = osGetTime();
     if (hub->net == NET_OK) {
         CatResult r = catalog_load(&cat, body, len, sig, CATALOG_PUBLIC_KEY);
+        if (r == CAT_OK || r == CAT_TOO_NEW)
+            hand_release(hub, &cat.release);
         if (r == CAT_OK) {
             store_save_catalog(body, len, sig);
             state = LOAD_ONLINE;
@@ -263,6 +275,10 @@ bool hub_poll(Hub *hub)
         hub->has_titles = false;
         hub->titles_ready = true;
         hub->titles_gen++;
+    }
+    if (hub->has_release) {
+        hub->release = hub->incoming_release;
+        hub->has_release = false;
     }
     if (!hub->has_incoming)
         return false;

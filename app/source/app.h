@@ -41,6 +41,7 @@ typedef enum {
     SCREEN_NOGAME,   /* J1: a patch put on with no game, for which of its games */
     SCREEN_FALLBACK, /* J4: the patch's game from the catalog, the link checked first */
     SCREEN_QR,       /* J8: the game's page as a QR code, when the Hub cannot fetch the game */
+    SCREEN_UPDATE,   /* the Hub's own new version: what is new, update, restart */
     SCREEN_COUNT,
 } ScreenId;
 
@@ -89,6 +90,8 @@ typedef struct {
 typedef struct {
     ScreenId screen;
     ScreenId back;      /* where B leads from Help, Filter and Log */
+    ScreenId update_back; /* where SCREEN_UPDATE was opened from */
+    bool self_updated;  /* the new version is in the system: only a restart is left */
     int focus;          /* the control the D-pad stands on */
     bool keys_nav;      /* the D-pad is in use: show where the focus is */
     bool quit;
@@ -171,10 +174,12 @@ typedef struct {
 bool console_check_needed(App *app);
 /* The catalog after start (A1, A2), with the notice of a power cut first if there was one. */
 void app_open_catalog(App *app);
+/* The first screen after start: the Hub's new version if there is one not put off, else the catalog. */
+void app_open_first(App *app);
 
 extern const Screen screen_splash, screen_check, screen_message, screen_catalog, screen_filter, screen_details, screen_progress,
     screen_done, screen_notfound, screen_which, screen_pick, screen_remove, screen_error, screen_help, screen_log, screen_gallery,
-    screen_nogame, screen_fallback, screen_qr;
+    screen_nogame, screen_fallback, screen_qr, screen_update;
 
 void app_init(App *app);
 void app_exit(App *app);
@@ -213,6 +218,18 @@ void app_job_tech(const Job *job, char *out, size_t size);
 void app_error(App *app, ErrorCode code, const char *detail);
 /* The last job again, after "Спробувати знову" / "Продовжити". */
 void app_retry(App *app);
+/* The Hub's own release when it is newer than this app, else NULL. */
+const CatRelease *app_release(const App *app);
+/* The same, only if it is enough for something that needs the app at `need` ("" or NULL: any newer). */
+const CatRelease *app_release_for(const App *app, const char *need);
+/* Opens SCREEN_UPDATE; app_leave_update() goes back to where it was opened from. */
+void app_open_update(App *app);
+void app_leave_update(App *app);
+/* Installs app_release() over this app (a CIA only: a .3dsx cannot be replaced this way)... */
+bool app_can_self_update(void);
+void app_self_update(App *app);
+/* ...and starts the new version. */
+void app_restart(App *app);
 /* Closes the app and starts the game. */
 void app_launch(App *app, u64 title_id, u8 media);
 /* Restarts the console (Luma reads its config.ini again), once the report has gone. */

@@ -20,4 +20,8 @@ void store_image_path(char *out, size_t size, const char *sha256);
 /* And the same image as tiles for the GPU. */
 void store_tex_path(char *out, size_t size, const char *sha256);
 
+/* The Hub's own version the person put off with "Пізніше": not offered at start again. */
+void store_put_off(const char *version);
+bool store_is_put_off(const char *version);
+
 #endif

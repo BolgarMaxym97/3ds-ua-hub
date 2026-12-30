@@ -94,6 +94,10 @@ static NetResult fetch(const char *path, u32 from, Sink sink, void *ctx, char *s
                 progress->done = from + after;
         }
         free(buf);
+        /* closed halfway without an error from httpc: a lost connection, not a corrupt file */
+        u32 got = 0;
+        if (result == NET_OK && total && R_SUCCEEDED(httpcGetDownloadSizeState(&http, &got, NULL)) && got < total)
+            result = NET_LOST;
     }
     if (progress) {
         progress->status = status;

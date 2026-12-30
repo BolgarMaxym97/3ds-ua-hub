@@ -27,6 +27,7 @@ typedef struct {
     Catalog catalog;            /* the screens' copy: swapped in by hub_poll() only */
     char fetched_at[32];        /* "25.10, 14:02" for B3 */
     char need_app[16];          /* LOAD_TOO_NEW: the app version the new catalog asks for, if it says */
+    CatRelease release;         /* the app's own newest release: swapped in by hub_poll() */
     volatile int images_left;   /* banners and icons still downloading */
     Titles titles;              /* the games on the console: swapped in by hub_poll() */
     Installed installed;        /* what is on the SD card, read with `catalog`; swapped in with it */
@@ -41,6 +42,8 @@ typedef struct {
     Catalog incoming;           /* the thread's result, until hub_poll() takes it */
     Installed incoming_installed;
     volatile bool has_incoming;
+    CatRelease incoming_release;
+    volatile bool has_release;
     Titles incoming_titles;
     volatile bool has_titles;
 } Hub;

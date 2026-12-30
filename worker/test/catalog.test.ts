@@ -80,6 +80,43 @@ describe("GET /v1/catalog", () => {
     expect(await verify(body.replace("1.0.0", "9.9.9"), response.headers.get("X-Signature")!)).toBe(false);
   });
 
+  describe("the app's own release", () => {
+    const release = (version: string, published: number, createdAt: string) =>
+      env.DB.prepare(
+        `INSERT INTO hub_releases (version, notes, file_key, file_size, file_sha256, created_at, published)
+         VALUES (?1, 'Перше\nДруге', '3ds-ua-hub/cia/' || ?1 || '/hub.cia', 1491904, ?2, ?3, ?4)`,
+      ).bind(version, SHA("f"), createdAt, published).run();
+    const hub = async () => ((await (await SELF.fetch(URL)).json()) as { hub?: unknown }).hub;
+
+    beforeEach(async () => {
+      await env.DB.exec("DELETE FROM hub_releases");
+    });
+
+    it("is absent without one, and while it is a draft", async () => {
+      expect(await hub()).toBeUndefined();
+      await release("1.6.0", 0, "2027-01-01T00:00:00Z");
+      expect(await hub()).toBeUndefined();
+    });
+
+    it("is the newest published one", async () => {
+      await release("1.9.0", 1, "2027-01-01T00:00:00Z");
+      await release("1.10.0", 1, "2027-01-02T00:00:00Z");
+      await release("1.11.0", 0, "2027-01-03T00:00:00Z");
+
+      expect(await hub()).toEqual({
+        version: "1.10.0", notes: "Перше\nДруге", key: "3ds-ua-hub/cia/1.10.0/hub.cia", size: 1491904, sha256: SHA("f"),
+      });
+    });
+
+    it("refuses a version or a key a typo would break", async () => {
+      await expect(release("1.6", 0, "2027-01-01T00:00:00Z")).rejects.toThrow(/CHECK constraint failed/);
+      await expect(
+        env.DB.prepare("INSERT INTO hub_releases (version, notes, file_key, file_size, file_sha256) VALUES ('1.6.0', '', 'x/cia/1/a.cia', 1, ?)")
+          .bind(SHA("f")).run(),
+      ).rejects.toThrow(/CHECK constraint failed/);
+    });
+  });
+
   it("leaves drafts out", async () => {
     await seedMario(0);
 

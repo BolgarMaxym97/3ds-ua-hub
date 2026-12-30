@@ -9,10 +9,12 @@
 #include "perf.h"
 #include "probe.h"
 #include "shots.h"
+#include "store.h"
 #include "titles.h"
 #include "ui.h"
 
 #define ROOT "sdmc:"
+#define HUB_TITLE_ID 0x000400000B3DA200ULL /* cia.rsf: UniqueId 0xB3DA2 */
 #define BACKUP_DIR ROOT HUB_SUBDIR "/backup"
 
 static const Screen *const screens[SCREEN_COUNT] = {
@@ -35,6 +37,7 @@ static const Screen *const screens[SCREEN_COUNT] = {
     [SCREEN_NOGAME] = &screen_nogame,
     [SCREEN_FALLBACK] = &screen_fallback,
     [SCREEN_QR] = &screen_qr,
+    [SCREEN_UPDATE] = &screen_update,
 };
 
 static void free_records(App *app)
@@ -127,13 +130,61 @@ void app_open_catalog(App *app)
 void app_go(App *app, ScreenId screen)
 {
     /* back from the log is back to Help, whose own B still leads where Help was opened from */
-    if ((screen == SCREEN_HELP || screen == SCREEN_FILTER) && app->screen != screen && app->screen != SCREEN_LOG)
+    if ((screen == SCREEN_HELP || screen == SCREEN_FILTER) && app->screen != screen && app->screen != SCREEN_LOG &&
+        app->screen != SCREEN_UPDATE)
         app->back = app->screen;
     app->screen = screen;
     app->focus = 0;
     app->entered_at = osGetTime();
     if (screens[screen]->enter)
         screens[screen]->enter(app);
+}
+
+/* ---------------------------------------------------------------- the Hub's own update */
+
+const CatRelease *app_release(const App *app)
+{
+    const CatRelease *r = &app->hub.release;
+    return r->present && !app->self_updated && version_cmp(r->version, APP_VERSION) > 0 ? r : NULL;
+}
+
+const CatRelease *app_release_for(const App *app, const char *need)
+{
+    const CatRelease *r = app_release(app);
+    return r && (!need || version_cmp(r->version, need) >= 0) ? r : NULL;
+}
+
+static bool wifi_on(void)
+{
+    u32 wifi = 0;
+    if (R_SUCCEEDED(acInit())) {
+        ACU_GetWifiStatus(&wifi);
+        acExit();
+    }
+    return wifi != 0;
+}
+
+void app_open_first(App *app)
+{
+    const CatRelease *r = app_release(app);
+    if (r && !store_is_put_off(r->version) && wifi_on())
+        app_open_update(app);
+    else
+        app_open_catalog(app);
+}
+
+void app_open_update(App *app)
+{
+    app->update_back = app->screen;
+    app_go(app, SCREEN_UPDATE);
+}
+
+void app_leave_update(App *app)
+{
+    if (app->update_back == SCREEN_SPLASH || app->update_back == SCREEN_CHECK)
+        app_open_catalog(app);
+    else
+        app_go(app, app->update_back);
 }
 
 const Record *app_record(const App *app, const char *slug)
@@ -553,6 +604,38 @@ void app_probe(App *app, int variant)
     start(app);
 }
 
+bool app_can_self_update(void)
+{
+    return !envIsHomebrew();
+}
+
+void app_self_update(App *app)
+{
+    const CatRelease *r = app_release(app);
+    if (!r || !app_can_self_update())
+        return;
+    Job *job = &app->job;
+    memset(job, 0, sizeof *job);
+    job->kind = JOB_SELF;
+    job->item_kind = KIND_CIA;
+    snprintf(job->slug, sizeof job->slug, "3ds-ua-hub");
+    snprintf(job->title, sizeof job->title, "3DS UA Hub");
+    snprintf(job->version, sizeof job->version, "%s", r->version);
+    snprintf(app->job_title, sizeof app->job_title, "%s", job->title);
+    job->variant.file = r->file;
+    job->variant.size = r->size;
+    job->variant.title_id = job->target_tid = HUB_TITLE_ID;
+    job->media = MEDIATYPE_SD;
+    start(app);
+    app_go(app, SCREEN_PROGRESS);
+}
+
+void app_restart(App *app)
+{
+    aptSetChainloaderToSelf(); /* libctru starts this title again as the app ends */
+    app->quit = true;
+}
+
 void app_remove(App *app)
 {
     const CatItem *it = &app->hub.catalog.items[app->page];
@@ -591,6 +674,11 @@ void app_check_game(App *app, int variant, int title)
 
 void app_retry(App *app)
 {
+    if (app->job.kind == JOB_SELF) {
+        app_go(app, SCREEN_UPDATE); /* should the release be gone meanwhile, this leaves it */
+        app_self_update(app);
+        return;
+    }
     if (app->job.kind == JOB_CHECK) {
         app_go(app, SCREEN_PICK);
         start(app);
@@ -767,6 +855,7 @@ static void after_job(App *app)
     app->job_active = false;
     const char *event = job->kind == JOB_REMOVE ? "remove" : job->kind == JOB_CHECK ? "check"
                         : job->kind == JOB_PROBE            ? "probe"
+                        : job->kind == JOB_SELF             ? "hub_update"
                         : app->job_update                   ? "update"
                                                             : "install";
     char detail[96];
@@ -778,7 +867,9 @@ static void after_job(App *app)
                  job->nogame ? " · без гри" : job->game_installed ? " · з грою з каталогу" : " · разом з грою");
     }
 
-    if (job->kind != JOB_CHECK && job->kind != JOB_PROBE) { /* even a failed job may have changed what is installed */
+    if (job->kind == JOB_SELF) {
+        probe_space_again();
+    } else if (job->kind != JOB_CHECK && job->kind != JOB_PROBE) { /* even a failed job may have changed what is installed */
         probe_forget();
         probe_space_again();
         load_records(app);
@@ -791,6 +882,10 @@ static void after_job(App *app)
         return; /* J4 shows the link works */
     if (job->cancelled) {
         hublog_add(event, job->title, "скасовано", detail);
+        if (job->kind == JOB_SELF) {
+            app_go(app, SCREEN_UPDATE);
+            return;
+        }
         app_check(app);
         app_go(app, job->kind == JOB_CHECK ? SCREEN_PICK : SCREEN_DETAILS);
         return;
@@ -819,7 +914,10 @@ static void after_job(App *app)
             return;
         }
         open_error(app, job->error, job->detail, stage,
-                   job->kind == JOB_CHECK ? SCREEN_PICK : job->kind == JOB_PROBE ? SCREEN_NOTFOUND : SCREEN_DETAILS);
+                   job->kind == JOB_CHECK   ? SCREEN_PICK
+                   : job->kind == JOB_PROBE ? SCREEN_NOTFOUND
+                   : job->kind == JOB_SELF  ? SCREEN_UPDATE
+                                            : SCREEN_DETAILS);
         return;
     }
     if (job->kind == JOB_CHECK) {
@@ -834,6 +932,11 @@ static void after_job(App *app)
 
     hublog_add(event, job->title, "ok", detail);
     send_report(app, event, NULL, NULL, NULL);
+    if (job->kind == JOB_SELF) {
+        app->self_updated = true;
+        app_go(app, SCREEN_UPDATE);
+        return;
+    }
     if (job->kind == JOB_INSTALL) {
         char dir[96];
         backup_dir(dir, sizeof dir, job->target_tid);
@@ -928,7 +1031,9 @@ static void follow_sel(App *app, const char *slug)
 static bool page_open(const App *app)
 {
     ScreenId s = app->screen == SCREEN_HELP || app->screen == SCREEN_LOG ? app->back : app->screen;
-    return s != SCREEN_SPLASH && s != SCREEN_CHECK && s != SCREEN_MESSAGE && s != SCREEN_CATALOG && s != SCREEN_FILTER;
+    if ((s == SCREEN_PROGRESS || (s == SCREEN_ERROR && app->error_of_job)) && app->job.kind == JOB_SELF)
+        return false; /* the Hub's own update */
+    return s != SCREEN_UPDATE && s != SCREEN_SPLASH && s != SCREEN_CHECK && s != SCREEN_MESSAGE && s != SCREEN_CATALOG && s != SCREEN_FILTER;
 }
 
 /* After a refresh the entries may sit elsewhere: follow the open one by its slug. */
@@ -944,7 +1049,7 @@ static void follow_page(App *app, const char *slug)
             return;
         }
     }
-    if (app->screen != SCREEN_CATALOG && app->screen != SCREEN_SPLASH && app->screen != SCREEN_MESSAGE)
+    if (page_open(app))
         app_go(app, SCREEN_CATALOG);
 }
 

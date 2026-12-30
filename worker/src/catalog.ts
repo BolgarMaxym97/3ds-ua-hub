@@ -57,8 +57,17 @@ interface VariantRow {
   link_broken_at: string | null;
 }
 
+// The app's own newest release (migrations/0024), which it offers to update itself to.
+interface HubReleaseRow {
+  version: string;
+  notes: string;
+  file_key: string;
+  file_size: number;
+  file_sha256: string;
+}
+
 export async function buildCatalog(db: D1Database): Promise<string> {
-  const [translations, variants, installs, screenshots, added] = await db.batch([
+  const [translations, variants, installs, screenshots, added, releases] = await db.batch([
     db.prepare(
       `SELECT slug, title, kind, version, released_at, description, changelog, authors, authors_url,
               text_pct, textures_pct, third_party, pinned, min_app, banner_sha256, icon_sha256, web_image_sha256, web_image_type, partners_allowed, updated_at
@@ -82,6 +91,10 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     ),
     // When it first appeared here: released_at and updated_at move with every update.
     db.prepare("SELECT slug, MIN(at) AS at FROM catalog_events GROUP BY slug"),
+    db.prepare(
+      `SELECT version, notes, file_key, file_size, file_sha256 FROM hub_releases
+       WHERE published = 1 ORDER BY created_at DESC LIMIT 1`,
+    ),
   ]);
 
   const bySlug = new Map<string, VariantRow[]>();
@@ -159,7 +172,16 @@ export async function buildCatalog(db: D1Database): Promise<string> {
     })),
   }));
 
-  return JSON.stringify({ v: CATALOG_VERSION, app: CATALOG_APP, items });
+  const release = (releases.results as unknown as HubReleaseRow[])[0];
+  const hub = release && {
+    version: release.version,
+    notes: release.notes,
+    key: release.file_key,
+    size: release.file_size,
+    sha256: release.file_sha256,
+  };
+
+  return JSON.stringify({ v: CATALOG_VERSION, app: CATALOG_APP, ...(hub ? { hub } : {}), items });
 }
 
 // The built catalog, kept for CATALOG_CACHE_SECONDS in this isolate. The website asks for it on

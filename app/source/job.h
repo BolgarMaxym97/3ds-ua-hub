@@ -14,8 +14,9 @@
 #include "errors.h"
 #include "net.h"
 
-/* JOB_PROBE: does the link to a patch's game give the file (J4)? */
-typedef enum { JOB_INSTALL, JOB_REMOVE, JOB_CHECK, JOB_PROBE } JobKind;
+/* JOB_PROBE: does the link to a patch's game give the file (J4)?
+ * JOB_SELF: the Hub's own new version, a CIA over the running one; it runs after a restart. */
+typedef enum { JOB_INSTALL, JOB_REMOVE, JOB_CHECK, JOB_PROBE, JOB_SELF } JobKind;
 /* JS_DATA, JS_DATA_COPY: a CIA that keeps its game on the SD card fetches and unpacks that after
  * the CIA itself (CatVariant.data); removing one takes the files off in JS_DATA_COPY. */
 /* JS_GAME, JS_GAME_INSTALL: a patch whose game comes from the catalog (`fallback`) downloads and

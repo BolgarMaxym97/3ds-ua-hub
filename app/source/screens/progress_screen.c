@@ -83,6 +83,12 @@ static const Step *steps(const App *app, int *n)
     return PATCH_STEPS;
 }
 
+/* The Hub's own new version, not a translation */
+static bool self(const App *app)
+{
+    return app->job.kind == JOB_SELF;
+}
+
 static bool can_cancel(const App *app)
 {
     /* not while a game goes into the system: AM finishes what it started */
@@ -165,10 +171,11 @@ static void draw_cancelling(const App *app)
 {
     ui_circle(48, 50, 24, COL_YELLOW);
     ui_icon(ICON_CROSS, 48, 50, 22, COL_INK);
-    ui_text(86, 30, 19, FONT_HEAVY, COL_INK, "Скасовую встановлення");
+    ui_text(86, 30, 19, FONT_HEAVY, COL_INK, self(app) ? "Скасовую оновлення" : "Скасовую встановлення");
     draw_text_fit(86, 56, TOP_W - 106, 11, FONT_BOLD, COL_MUTED, app->job_title);
     ui_text_wrap(24, 96, TOP_W - 48, 12, FONT_BOLD, COL_BODY,
-                 app->job.item_kind == KIND_CIA
+                 self(app) ? "Прибираю недописане: лишиться ваша версія. Це кілька секунд — не вимикайте консоль."
+                 : app->job.item_kind == KIND_CIA
                      ? "Прибираю недописану гру. Це кілька секунд — не вимикайте консоль."
                      : "Повертаю все, як було до встановлення. Це кілька секунд — не вимикайте консоль і не виймайте SD-карту.");
 }
@@ -207,7 +214,9 @@ static void draw_top(const App *app)
 
     const float x = 160, w = TOP_W - x - 20;
     const CatItem *it = app->page < app->hub.catalog.n ? &app->hub.catalog.items[app->page] : NULL;
-    if (it)
+    if (self(app))
+        ui_logo(x, 30, 26);
+    else if (it)
         draw_item_icon(it, x, 30, 26);
     ui_text_wrap(x + 34, 30, w - 34, 13, FONT_HEAVY, COL_INK, app->job_title);
 
@@ -216,7 +225,7 @@ static void draw_top(const App *app)
     case JS_CHECK: what = job->fallback ? "Перевіряю посилання на гру" : "Перевіряю консоль"; break;
     case JS_GAME: what = "Завантажую гру"; break;
     case JS_GAME_INSTALL: what = "Встановлюю гру в систему"; break;
-    case JS_DOWNLOAD: what = job->item_kind == KIND_CIA ? "Завантажую й записую програму" : "Завантажую переклад"; break;
+    case JS_DOWNLOAD: what = self(app) ? "Завантажую нову версію" : job->item_kind == KIND_CIA ? "Завантажую й записую програму" : "Завантажую переклад"; break;
     case JS_VERIFY: what = "Звіряю файли з каталогом"; break;
     case JS_INSTALL:
         what = job->kind == JOB_REMOVE ? "Видаляю" : job->item_kind == KIND_CIA ? "Завершую встановлення" : "Копіюю на SD-карту";
@@ -241,7 +250,7 @@ static void draw_top(const App *app)
         ui_text(x + 12, 117, 10, FONT_BOLD, COL_BLUE, line);
     }
     ui_text_wrap(x, 150, w, 10, FONT_BOLD, COL_BODY,
-                 job->item_kind == KIND_CIA && job->kind == JOB_INSTALL && job->stage <= JS_INSTALL
+                 job->item_kind == KIND_CIA && job->kind != JOB_REMOVE && job->stage <= JS_INSTALL
                      ? "Файл пишеться одразу в систему, без копії на SD. Не вимикайте консоль."
                      : "Не вимикайте консоль і не виймайте SD-карту.");
 }
@@ -286,14 +295,16 @@ static void draw_bottom(const App *app)
     }
 
     if (job->net.cancel) {
-        ui_text_center(BOTTOM_W / 2, 160, 10, FONT_BOLD, COL_MUTED, "Після цього повернемось на сторінку перекладу.");
+        ui_text_center(BOTTOM_W / 2, 160, 10, FONT_BOLD, COL_MUTED,
+                       self(app) ? "Після цього повернемось назад." : "Після цього повернемось на сторінку перекладу.");
         return;
     }
     if (can_cancel(app)) {
         draw_button(cancel_button, BTN_SECONDARY, ICON_CROSS, "Скасувати", 13);
         ui_key_hint(PAD, FOOT_Y, "B", "Скасувати");
         ui_text_right(BOTTOM_W - PAD, FOOT_Y + 2, 10, FONT_BOLD, COL_MUTED,
-                      job->item_kind == KIND_CIA ? "Скасування прибере недописану програму"
+                      self(app) ? "Лишиться ваша версія"
+                      : job->item_kind == KIND_CIA ? "Скасування прибере недописану програму"
                       : job->fallback && !job->game_installed ? "Скасування прибере завантажене"
                                                                : "Скасування поверне гру як була");
     } else {

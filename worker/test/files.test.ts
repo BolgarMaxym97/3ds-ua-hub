@@ -95,6 +95,15 @@ describe("GET /v1/f/<key>", () => {
     expect(await response.text()).toBe("game data");
   });
 
+  it("serves the app's own release", async () => {
+    await env.FILES.put("3ds-ua-hub/cia/1.6.0/hub.cia", "cia");
+
+    const response = await SELF.fetch("https://hub.example/v1/f/3ds-ua-hub/cia/1.6.0/hub.cia");
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("cia");
+  });
+
   it("says 404 for a missing file", async () => {
     const response = await SELF.fetch("https://hub.example/v1/f/super-mario-3d-land/patch/9.9.9/eur.zip");
 

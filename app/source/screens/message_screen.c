@@ -12,6 +12,14 @@ static bool too_new(const App *app)
     return app->hub.state == LOAD_TOO_NEW;
 }
 
+/* A4 with a release that reads the new catalog: the Hub updates itself */
+static const Rect update_button = {14, 40, BOTTOM_W - 28, 56};
+
+static bool can_update(const App *app)
+{
+    return too_new(app) && app_release_for(app, app->hub.need_app);
+}
+
 /* A4: the installed translations, from the last catalog this app could read */
 static bool can_browse(const App *app)
 {
@@ -21,10 +29,12 @@ static bool can_browse(const App *app)
 static int targets(const App *app, Target *out)
 {
     if (too_new(app)) {
-        if (!can_browse(app))
-            return 0;
-        out[0] = (Target){installed, 11};
-        return 1;
+        int n = 0;
+        if (can_update(app))
+            out[n++] = (Target){update_button, 13};
+        if (can_browse(app))
+            out[n++] = (Target){installed, 11};
+        return n;
     }
     out[0] = (Target){retry, 13};
     return 1;
@@ -34,7 +44,9 @@ static void update(App *app, const Input *in)
 {
     if (!in->tapped)
         return;
-    if (can_browse(app) && rect_hit(installed, in->tap_x, in->tap_y)) {
+    if (can_update(app) && rect_hit(update_button, in->tap_x, in->tap_y)) {
+        app_open_update(app);
+    } else if (can_browse(app) && rect_hit(installed, in->tap_x, in->tap_y)) {
         app->opts.tab = TAB_INSTALLED;
         app->opts.query[0] = 0;
         app_rebuild_list(app);
@@ -89,6 +101,16 @@ static void draw_bottom(const App *app)
 {
     if (app->hub.state == LOAD_TOO_NEW) {
         ui_text(14, 16, 14, FONT_HEAVY, COL_INK, "Як оновити");
+        if (can_update(app)) {
+            char label[40];
+            snprintf(label, sizeof label, "Оновити до v%s", app->hub.release.version);
+            draw_button(update_button, BTN_PRIMARY, ICON_UPDATE, label, 15);
+            if (can_browse(app))
+                draw_button(installed, BTN_SECONDARY, ICON_LIST, "Переглянути встановлені", 13);
+            static const char *const hints[] = {"A", "Вибрати", "START", "Вийти", NULL};
+            draw_hints(hints);
+            return;
+        }
         ui_card(14, 40, BOTTOM_W - 28, 84, 10, COL_CARD, 2);
         ui_circle(31, 61, 8.5f, COL_BLUE);
         ui_text_center(31, 55, 10, FONT_HEAVY, COL_WHITE, "1");

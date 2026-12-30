@@ -26,6 +26,18 @@ static bool offline(const App *app)
     return app->hub.state == LOAD_OFFLINE || app->hub.state == LOAD_RUNNING || app->hub.state == LOAD_TOO_NEW;
 }
 
+/* A newer Hub is out: said once the server has answered, in the offline bar's place (that one goes
+ * at the same moment, so the rows stay where they were). */
+static bool new_hub(const App *app)
+{
+    return app->hub.state == LOAD_ONLINE && app_release(app);
+}
+
+static bool notice(const App *app)
+{
+    return offline(app) || new_hub(app);
+}
+
 /* Only patches, only CIAs or only my games: the list is not the whole catalog, and a bar says so. */
 static bool filtered(const App *app)
 {
@@ -37,10 +49,10 @@ static bool searching(const App *app)
     return app->opts.query[0] != 0;
 }
 
-/* The bars under the tabs: the offline one first, then the search's, then the filter's. */
+/* The bars under the tabs: the offline or new version one first, then the search's, then the filter's. */
 static float search_bar_y(const App *app)
 {
-    return BAR_Y + offline(app) * (BAR_H + 4);
+    return BAR_Y + notice(app) * (BAR_H + 4);
 }
 
 static float filter_bar_y(const App *app)
@@ -50,7 +62,7 @@ static float filter_bar_y(const App *app)
 
 static float list_top(const App *app)
 {
-    return BAR_Y + 2 + (offline(app) + searching(app) + filtered(app)) * (BAR_H + 4);
+    return BAR_Y + 2 + (notice(app) + searching(app) + filtered(app)) * (BAR_H + 4);
 }
 
 static int visible_rows(const App *app)
@@ -66,11 +78,17 @@ static Rect tab_rect(int i)
 
 static const Rect bar_button = {BOTTOM_W - PAD - 74, BAR_Y, 74, BAR_H};
 
-/* The offline bar's button: the catalog again. With A4's old copy it is no update of the Hub
- * (Universal-Updater does that), so it does not say "Оновити" next to "Оновіть Hub". */
+/* Does the first bar's button lead to the Hub's own update? */
+static bool bar_updates_hub(const App *app)
+{
+    return new_hub(app) || (app->hub.state == LOAD_TOO_NEW && app_release_for(app, app->hub.need_app));
+}
+
+/* The first bar's button: the Hub's update, or the catalog again. With A4's old copy and no release
+ * to update to, "Оновити" next to "Оновіть Hub" would promise the wrong thing. */
 static const char *bar_action(const App *app)
 {
-    return app->hub.state == LOAD_TOO_NEW ? "Перевірити" : "Оновити";
+    return app->hub.state == LOAD_TOO_NEW && !bar_updates_hub(app) ? "Перевірити" : "Оновити";
 }
 
 static Rect filter_button(const App *app)
@@ -94,10 +112,10 @@ static Rect row_rect(const App *app, int visible_index)
     return (Rect){PAD, list_top(app) + visible_index * ROW_STEP, BOTTOM_W - 2 * PAD, ROW_H};
 }
 
-/* Targets: the three tabs, the bars' buttons (offline, search, filter), then the rows on screen. */
+/* Targets: the three tabs, the bars' buttons (offline or new version, search, filter), then the rows on screen. */
 static int rows_base(const App *app)
 {
-    return TAB_COUNT + offline(app) + searching(app) + filtered(app);
+    return TAB_COUNT + notice(app) + searching(app) + filtered(app);
 }
 
 static int rows_shown(const App *app)
@@ -111,7 +129,7 @@ static int targets(const App *app, Target *out)
     int n = 0;
     for (int i = 0; i < TAB_COUNT; i++)
         out[n++] = (Target){tab_rect(i), 9};
-    if (offline(app))
+    if (notice(app))
         out[n++] = (Target){bar_button, 8};
     if (searching(app))
         out[n++] = (Target){search_clear(app), 8};
@@ -251,8 +269,13 @@ static void update(App *app, const Input *in)
     for (int i = 0; i < TAB_COUNT; i++)
         if (rect_hit(tab_rect(i), in->tap_x, in->tap_y))
             set_tab(app, (Tab)i);
-    if (offline(app) && rect_hit(bar_button, in->tap_x, in->tap_y) && app->hub.state != LOAD_RUNNING)
+    if (notice(app) && rect_hit(bar_button, in->tap_x, in->tap_y) && app->hub.state != LOAD_RUNNING) {
+        if (bar_updates_hub(app)) {
+            app_open_update(app);
+            return;
+        }
         hub_start(&app->hub);
+    }
     if (searching(app) && rect_hit(search_clear(app), in->tap_x, in->tap_y)) {
         end_search(app);
         return;
@@ -416,15 +439,17 @@ static void draw_bottom(const App *app)
         ui_text_center(r.x + r.w / 2, r.y + 3.5f, 10, FONT_HEAVY, on ? COL_INK : COL_BODY, label);
     }
 
-    if (offline(app)) {
+    if (notice(app)) {
         bool loading = app->hub.state == LOAD_RUNNING;
         char text[96];
-        if (app->hub.state == LOAD_TOO_NEW)
+        if (new_hub(app))
+            snprintf(text, sizeof text, "Є нова версія Hub: v%s", app_release(app)->version);
+        else if (app->hub.state == LOAD_TOO_NEW)
             snprintf(text, sizeof text, "Оновіть Hub · каталог від %s", app->hub.fetched_at[0] ? app->hub.fetched_at : "?");
         else
             snprintf(text, sizeof text, loading ? "Оновлюю каталог…" : "Без інтернету · каталог від %s",
                      app->hub.fetched_at[0] ? app->hub.fetched_at : "?");
-        ui_rrect(PAD, BAR_Y, BOTTOM_W - 2 * PAD, BAR_H, 8, COL_LINE);
+        ui_rrect(PAD, BAR_Y, BOTTOM_W - 2 * PAD, BAR_H, 8, new_hub(app) ? COL_AMBER_BG : COL_LINE);
         if (loading)
             ui_spinner(PAD + 12, BAR_Y + BAR_H / 2, 5.5f, COL_BLUE);
         else

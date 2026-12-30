@@ -280,6 +280,21 @@ static bool parse_item(CatItem *it, const cJSON *obj)
     return true;
 }
 
+/* A broken "hub" costs only the offer to update the app, never the catalog. */
+static void parse_release(CatRelease *r, const cJSON *obj)
+{
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(obj, "size");
+    if (!cJSON_IsObject(obj) || !cJSON_IsNumber(size) || size->valuedouble <= 0 || size->valuedouble > 4e9)
+        return;
+    copy_text(r->version, sizeof r->version, obj, "version");
+    copy_text(r->notes, sizeof r->notes, obj, "notes");
+    copy_text(r->file.key, sizeof r->file.key, obj, "key");
+    copy_text(r->file.sha256, sizeof r->file.sha256, obj, "sha256");
+    r->size = (uint32_t)size->valuedouble;
+    r->file.present = is_safe_key(r->file.key) && is_sha256(r->file.sha256);
+    r->present = r->file.present && isdigit((unsigned char)r->version[0]);
+}
+
 CatResult catalog_load(Catalog *out, const char *body, size_t len, const char *sig_hex, const uint8_t public_key[32])
 {
     memset(out, 0, sizeof *out);
@@ -291,6 +306,7 @@ CatResult catalog_load(Catalog *out, const char *body, size_t len, const char *s
     CatResult result = CAT_OK;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(root, "v");
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(root, "items");
+    parse_release(&out->release, cJSON_GetObjectItemCaseSensitive(root, "hub"));
     if (!cJSON_IsNumber(v) || !cJSON_IsArray(items)) {
         result = CAT_BAD_JSON;
     } else if ((int)v->valuedouble > CATALOG_VERSION) {

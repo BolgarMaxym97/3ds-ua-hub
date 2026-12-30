@@ -148,13 +148,13 @@ static int targets(const App *app, Target *out)
 static void update(App *app, const Input *in)
 {
     if (in->down & KEY_B) {
-        app_open_catalog(app);
+        app_open_first(app);
         return;
     }
     if (in->tapped && rect_hit(again_button, in->tap_x, in->tap_y)) {
         run(app);
         if (!action)
-            app_open_catalog(app); /* fixed: on to the catalog */
+            app_open_first(app); /* fixed: on to the catalog */
     }
 }
 

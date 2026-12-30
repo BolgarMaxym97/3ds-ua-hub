@@ -39,9 +39,27 @@ static bool resumable(const App *app)
     return lost(app) && (app->job.item_kind == KIND_PATCH || app->job.failed_at == JS_DATA);
 }
 
+/* The Hub's own update failed */
+static bool self(const App *app)
+{
+    return app->error_of_job && app->job.kind == JOB_SELF;
+}
+
+/* The new version is in the system already (put there meanwhile, or a restart was skipped). The
+ * table's advice, to delete the program, is not for the Hub. */
+static bool self_exists(const App *app)
+{
+    return self(app) && app->error == ERR_AM_EXISTS;
+}
+
+static const char *steps(const App *app)
+{
+    return self_exists(app) ? "Вийдіть з 3DS UA Hub (START) і відкрийте його знову." : error_info(app->error)->steps;
+}
+
 static bool can_retry(const App *app)
 {
-    return error_info(app->error)->retry && app->error != ERR_GAME_NOT_FOUND && app->error != ERR_INTERRUPTED &&
+    return !self_exists(app) && error_info(app->error)->retry && app->error != ERR_GAME_NOT_FOUND && app->error != ERR_INTERRUPTED &&
            app->job.kind != JOB_REMOVE;
 }
 
@@ -84,7 +102,7 @@ static const char *retry_step(const App *app)
         return "Щойно Wi-Fi повернеться, натисніть «Продовжити».";
     if (app->error == ERR_FILE_CORRUPT)
         return "Натисніть «Спробувати знову» — завантажимо файл заново.";
-    return error_info(app->error)->steps ? "Тоді поверніться сюди й натисніть «Спробувати знову»."
+    return steps(app) ? "Тоді поверніться сюди й натисніть «Спробувати знову»."
                                          : "Натисніть «Спробувати знову».";
 }
 
@@ -245,6 +263,8 @@ static void draw_top(const App *app)
     char text[512]; /* the notice holds a title of up to 95 bytes */
     if (notice)
         recovered_text(app, text, sizeof text);
+    else if (lost(app) && self(app))
+        snprintf(text, sizeof text, "Недописане прибрано, у вас та сама версія. Завантаження почнеться спочатку, щойно Wi-Fi повернеться.");
     else if (lost(app) && !resumable(app))
         snprintf(text, sizeof text, "Недописану гру прибрано. Завантаження почнеться спочатку, щойно Wi-Fi повернеться.");
     else
@@ -290,7 +310,7 @@ static void draw_lost(const App *app)
     } else {
         draw_button2(continue_button, BTN_PRIMARY, ICON_UPDATE, "Спробувати знову", "завантаження почнеться спочатку");
     }
-    draw_button(drop_button, BTN_SECONDARY, ICON_CROSS, job->kind == JOB_CHECK ? "Скасувати перевірку" : "Скасувати встановлення", 13);
+    draw_button(drop_button, BTN_SECONDARY, ICON_CROSS, job->kind == JOB_CHECK ? "Скасувати перевірку" : self(app) ? "Скасувати оновлення" : "Скасувати встановлення", 13);
     ui_text_center(BOTTOM_W / 2, 166, 10.5f, FONT_BOLD, COL_MUTED, "Спершу перевірте Wi-Fi: перемикач і Налаштування системи.");
     const char *hints[] = {"A", resumable(app) ? "Продовжити" : "Знову", "Y", more ? "Сховати деталі" : "Деталі для звіту",
                            "B", "Скасувати", NULL};
@@ -317,14 +337,13 @@ static void draw_bottom(const App *app)
         draw_lost(app);
         return;
     }
-    const ErrorInfo *e = error_info(app->error);
     float y = 12;
-    if (e->steps || can_retry(app)) {
+    if (steps(app) || can_retry(app)) {
         ui_text(14, y, 13, FONT_HEAVY, COL_INK, "Що зробити");
         y += 24;
         int n = 1;
-        if (e->steps)
-            y += draw_numbered(14, y, BOTTOM_W - 28, n++, e->steps) + 8;
+        if (steps(app))
+            y += draw_numbered(14, y, BOTTOM_W - 28, n++, steps(app)) + 8;
         if (can_retry(app))
             draw_numbered(14, y, BOTTOM_W - 28, n, retry_step(app));
     }

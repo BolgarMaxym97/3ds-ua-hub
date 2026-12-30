@@ -381,6 +381,8 @@ static void install_cia(Job *job)
             AM_DeleteTitle(MEDIATYPE_SD, job->target_tid);
         return;
     }
+    if (job->kind == JOB_SELF)
+        return; /* not a translation: nothing to list as installed */
     Record rec;
     fill_record(job, &rec);
     if (record_save(ROOT, &rec)) {
@@ -590,6 +592,17 @@ static void check_game(Job *job)
     romfsUnmount("game");
 }
 
+/* Once more after a bad copy, as for a patch: AM threw it away (the data retries on its own). */
+static void install_cia_checked(Job *job)
+{
+    install_cia(job);
+    if (job->error == ERR_FILE_CORRUPT && job->stage < JS_DATA) {
+        job->error = ERR_NONE;
+        job->tech[0] = 0;
+        install_cia(job);
+    }
+}
+
 static void run(void *arg)
 {
     Job *job = arg;
@@ -599,13 +612,7 @@ static void run(void *arg)
             if (!job->fallback || install_game(job))
                 install_patch(job);
         } else {
-            install_cia(job);
-            /* once more, as for a patch: AM threw the bad copy away (the data retries on its own) */
-            if (job->error == ERR_FILE_CORRUPT && job->stage < JS_DATA) {
-                job->error = ERR_NONE;
-                job->tech[0] = 0;
-                install_cia(job);
-            }
+            install_cia_checked(job);
         }
         break;
     case JOB_REMOVE:
@@ -645,6 +652,9 @@ static void run(void *arg)
         break;
     case JOB_PROBE:
         probe(job);
+        break;
+    case JOB_SELF:
+        install_cia_checked(job);
         break;
     }
     job->failed_at = job->stage;

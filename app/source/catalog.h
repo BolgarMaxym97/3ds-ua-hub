@@ -70,9 +70,19 @@ typedef struct {
     int n_variants;
 } CatItem;
 
+/* The app's own newest release ("hub"), which it offers to update itself to. */
+typedef struct {
+    bool present;
+    char version[16];
+    char notes[512];    /* "Що нового": a line per point, may be empty */
+    CatFile file;       /* the CIA */
+    uint32_t size;
+} CatRelease;
+
 typedef struct {
     CatItem *items;
     int n;
+    CatRelease release; /* also set on CAT_TOO_NEW: the way out of it */
     char need_app[16];  /* CAT_TOO_NEW: the app version the catalog asks for ("app"), empty if it does not say */
 } Catalog;
 

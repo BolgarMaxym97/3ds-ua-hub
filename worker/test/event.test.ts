@@ -43,6 +43,13 @@ describe("POST /v1/event", () => {
     await env.DB.exec("DELETE FROM events");
   });
 
+  it("stores the app's own update", async () => {
+    const response = await post({ v: 1, id: "K7QM29XD", event: "hub_update", app: "1.5.0", slug: "3ds-ua-hub", tv: "1.6.0", vregion: "" });
+
+    expect(response.status).toBe(204);
+    expect((await rows())[0]).toMatchObject({ event: "hub_update", app_version: "1.5.0", translation_version: "1.6.0" });
+  });
+
   it("stores an install with every field", async () => {
     const response = await post(install);
 

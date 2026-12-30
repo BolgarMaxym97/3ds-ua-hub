@@ -15,7 +15,7 @@
 
 typedef struct {
     const char *id;     /* REPORT_ID_LEN characters */
-    const char *event;  /* install | update | remove | error | not_found */
+    const char *event;  /* install | update | remove | error | not_found | hub_update */
     const char *app;
     /* optional: NULL leaves the field out */
     const char *model, *system, *luma, *region;

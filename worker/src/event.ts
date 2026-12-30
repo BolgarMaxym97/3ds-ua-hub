@@ -5,7 +5,7 @@ export const MAX_BODY = 4096;
 
 // Crockford base32 without the dash the Help screen shows: no I, L, O, U.
 const INSTALL_ID = /^[0-9A-HJKMNP-TV-Z]{8}$/;
-const EVENTS = ["install", "update", "remove", "error", "not_found"] as const;
+const EVENTS = ["install", "update", "remove", "error", "not_found", "hub_update"] as const;
 const KINDS = ["patch", "cia"] as const;
 const TITLE_ID = /^[0-9A-F]{16}$/;
 

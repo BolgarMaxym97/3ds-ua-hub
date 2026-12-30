@@ -79,3 +79,18 @@ void store_tex_path(char *out, size_t size, const char *sha)
 {
     snprintf(out, size, TEX_CACHE "/%.8s.tex", sha);
 }
+
+void store_put_off(const char *version)
+{
+    if (!store_is_put_off(version))
+        fs_write(UPDATE_LATER, version, strlen(version));
+}
+
+bool store_is_put_off(const char *version)
+{
+    size_t len;
+    char *s = read_all(UPDATE_LATER, &len);
+    bool same = s && !strcmp(s, version);
+    free(s);
+    return same;
+}

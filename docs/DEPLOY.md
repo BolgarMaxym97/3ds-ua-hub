@@ -73,6 +73,32 @@ curl -sI http://3ds-ua-hub.<акаунт>.workers.dev/v1/catalog | grep -i x-sig
 Головна `https://uagamehub.com` з посиланнями на обидва хаби — окремий маленький Worker у `landing/`:
 `cd worker && npx wrangler deploy -c ../landing/wrangler.jsonc`.
 
+## Оновлення застосунку з консолі
+
+Останній опублікований рядок `hub_releases` іде в підписаний каталог (`hub`), і Hub від 1.5.0
+пропонує цю версію. Один раз, **до** релізу 1.5.0 (старий Worker відхиляє подію `hub_update`):
+
+```bash
+npx wrangler d1 migrations apply 3ds-ua-hub --remote     # очікуй 0024_hub_releases.sql ✅
+npx wrangler deploy
+```
+
+Кожен реліз, з кореня репозиторію, після `make cia`:
+
+```bash
+make hub-release NOTES=notes.txt        # звіряє CIA й нотатки, пише build/hub-release-<версія>/, у прод не ходить
+build/hub-release-<версія>/upload.sh    # CIA в R2 і чернетка в D1
+```
+
+Спершу перевір на консолі, що саме цей CIA встановлюється й запускається. Потім опублікуй (з `worker/`):
+
+```bash
+npx wrangler d1 execute 3ds-ua-hub --remote --command "UPDATE hub_releases SET published = 1 WHERE version = '<версія>'"
+```
+
+Відкликати — те саме з `published = 0`: каталог повернеться до попередньої опублікованої версії.
+Консолі, що вже оновились, лишаться на новій. Опублікований CIA не перезаписуй: випусти нову версію.
+
 ## Завантаження перекладів через сайт
 
 Сайт (`worker/web`) збирається під час `wrangler deploy` і роздається тим самим Worker.

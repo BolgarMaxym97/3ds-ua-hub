@@ -37,7 +37,7 @@ export function Install() {
           </li>
           <li>Дочекайтеся кінця встановлення і вийдіть у HOME Menu: там з'явиться 3DS UA Hub.</li>
         </ol>
-        <p className="small muted">Нові версії Hub ставляться так само. Немає Universal-Updater? Скористайтеся QR-кодом нижче.</p>
+        <p className="small muted">Hub 1.5.0 і новіші оновлюються самі, прямо із застосунку; старіші оновіть так само, як ставили. Немає Universal-Updater? Скористайтеся QR-кодом нижче.</p>
       </section>
 
       <section className="box install">

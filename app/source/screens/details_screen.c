@@ -69,9 +69,22 @@ static bool must_choose(const App *app)
     return can_choose(app) && app->checks.match == MATCH_SEVERAL;
 }
 
+/* This entry, or the whole catalog, needs a newer Hub, and there is one to update to. */
+static bool can_update_hub(const App *app)
+{
+    if (app->checks.blocked != ERR_APP_OUTDATED)
+        return false;
+    const char *min_app = item(app)->min_app;
+    return app_release_for(app, version_cmp(min_app, APP_VERSION) > 0 ? min_app : app->hub.need_app);
+}
+
 static void press_main(App *app)
 {
     const Checks *c = &app->checks;
+    if (can_update_hub(app)) {
+        app_open_update(app);
+        return;
+    }
     if (c->scanning && item(app)->kind == KIND_PATCH)
         return;
     if (must_choose(app)) {
@@ -156,9 +169,10 @@ static void draw_top(const App *app)
     if (c->blocked != ERR_NONE && c->blocked != ERR_GAME_NOT_FOUND && !installed(app)) {
         /* C5: why Install is off, and what to do */
         const ErrorInfo *e = error_info(c->blocked);
-        char text[320], what[256];
+        char text[400], what[256];
         snprintf(what, sizeof what, e->text, c->blocked_detail);
-        snprintf(text, sizeof text, "%s %s", what, e->steps ? e->steps : "");
+        snprintf(text, sizeof text, "%s %s", what,
+                 can_update_hub(app) ? "Hub оновиться сам: кнопка на нижньому екрані." : e->steps ? e->steps : "");
         y += ui_text_wrap(20, y, TOP_W - 40, 11.5f, FONT_HEAVY, COL_RED, e->title) + 2;
         ui_text_wrap(20, y, TOP_W - 40, 10.5f, FONT_BOLD, COL_BODY, text);
         return;
@@ -288,7 +302,10 @@ static void draw_bottom(const App *app)
     else
         snprintf(label, sizeof label, "%s", it->kind == KIND_PATCH ? "Встановити" : "Встановити програму");
     const char *a_hint = update ? "Оновити" : "Встановити";
-    if (must_choose(app)) {
+    if (can_update_hub(app)) {
+        draw_button(main_button, BTN_PRIMARY, ICON_UPDATE, "Оновити 3DS UA Hub", 15);
+        a_hint = "Оновити Hub";
+    } else if (must_choose(app)) {
         draw_button2(main_button, BTN_PRIMARY, ICON_LIST, "Вибрати гру", "на консолі кілька регіонів гри");
         a_hint = "Вибрати гру";
     } else if (c->blocked == ERR_GAME_NOT_FOUND) {

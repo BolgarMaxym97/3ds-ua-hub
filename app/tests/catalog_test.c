@@ -122,6 +122,39 @@ int main(void)
     free(app_sig);
     free(app_hex);
 
+    /* the app's own release: read from a catalog of this shape and from a newer one alike */
+    uint8_t hub_key[32];
+    char *hub_hex = slurp(FIX "catalog_hub.key", NULL);
+    for (int i = 0; i < 32; i++)
+        sscanf(hub_hex + 2 * i, "%2hhx", &hub_key[i]);
+    free(hub_hex);
+    static const struct {
+        const char *body, *sig;
+        CatResult result;
+        int present;
+    } hubs[] = {
+        {FIX "catalog_hub.json", FIX "catalog_hub.sig", CAT_OK, 1},
+        {FIX "catalog_hub_v2.json", FIX "catalog_hub_v2.sig", CAT_TOO_NEW, 1},
+        {FIX "catalog_hub_broken.json", FIX "catalog_hub_broken.sig", CAT_OK, 0},
+    };
+    for (int i = 0; i < 3; i++) {
+        size_t hub_len;
+        char *hub_body = slurp(hubs[i].body, &hub_len);
+        char *hub_sig = slurp(hubs[i].sig, NULL);
+        expect(catalog_load(&cat, hub_body, hub_len, hub_sig, hub_key) == hubs[i].result &&
+                   cat.release.present == hubs[i].present, hubs[i].body);
+        if (hubs[i].present)
+            expect(!strcmp(cat.release.version, "1.6.0") && cat.release.size == 1491904 &&
+                       !strcmp(cat.release.file.key, "3ds-ua-hub/cia/1.6.0/hub.cia") &&
+                       !strcmp(cat.release.notes, "Самооновлення з додатку\nШвидший каталог"),
+                   "hub: version, size, key and notes");
+        catalog_free(&cat);
+        free(hub_body);
+        free(hub_sig);
+    }
+    expect(catalog_load(&cat, body, len, sig, key) == CAT_OK && !cat.release.present, "hub: none in a catalog without it");
+    catalog_free(&cat);
+
     /* a CIA that keeps its game on the SD card (Undertale's port): the data and where it goes */
     size_t data_len;
     uint8_t data_key[32];

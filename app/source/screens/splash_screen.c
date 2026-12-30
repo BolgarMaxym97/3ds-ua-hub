@@ -10,6 +10,8 @@ static void update(App *app, const Input *in)
     /* the copy from the card opens the catalog while the server answers ("early") */
     if ((app->hub.state == LOAD_RUNNING && !app->hub.early) || osGetTime() - app->entered_at < MIN_MS)
         return;
+    if (app->hub.has_release || app->hub.has_incoming)
+        return; /* the thread has just handed them over: hub_poll() takes them next frame */
     bool catalog = app->hub.state == LOAD_ONLINE || app->hub.state == LOAD_OFFLINE || app->hub.early;
     /* A2 once, at start, and only when something is wrong: a refresh from Help skips it */
     static bool checked;
@@ -21,7 +23,7 @@ static void update(App *app, const Input *in)
         }
     }
     if (catalog)
-        app_open_catalog(app);
+        app_open_first(app);
     else
         app_go(app, SCREEN_MESSAGE);
 }
