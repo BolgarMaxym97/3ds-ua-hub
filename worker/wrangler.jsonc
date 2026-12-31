@@ -34,6 +34,8 @@
 		"run_worker_first": [
 			"/v1/*", "/dl/*", "/robots.txt", "/sitemap.xml", "/feed", "/feed/*", "/api/*",
 			"/", "/t/*", "/install", "/games-in-ukrainian", "/translators", "/mcp", "/api-docs", "/upload", "/support", "/my", "/feedback", "/submission/*",
+			// the same pages with a trailing slash: 301 to the address without it
+			"/install/", "/games-in-ukrainian/", "/translators/", "/mcp/", "/api-docs/", "/upload/", "/support/", "/my/", "/feedback/",
 			"/3ds", "/3ds/*"
 		]
 	},

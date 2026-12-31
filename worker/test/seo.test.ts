@@ -2,6 +2,9 @@ import { createExecutionContext, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { isPage } from "../src/seo";
+// @ts-expect-error: Vite's ?raw import, which has no types here
+import wranglerConfig from "../wrangler.jsonc?raw";
 
 const ORIGIN = "https://hub.example";
 const SITE = env.SITE_URL; // the address search engines are given, whatever address the request came to
@@ -76,6 +79,15 @@ describe("website pages for search engines", () => {
     const response = await SELF.fetch(`${ORIGIN}/t/kirby/`, { redirect: "manual" });
     expect(response.status).toBe(301);
     expect(response.headers.get("Location")).toBe(`${ORIGIN}/t/kirby`);
+  });
+
+  // Without its own rule an address with a slash never reaches the Worker: the static files answer
+  // it with the bare SPA, 200 and no canonical.
+  it("has the Worker answer every page with a trailing slash too", () => {
+    const rules = /"run_worker_first": \[(.*?)\]/s.exec(wranglerConfig)![1].match(/"[^"]+"/g)!.map((rule) => rule.slice(1, -1));
+    const pages = rules.filter((rule) => isPage(rule) && !rule.endsWith("*") && !rule.endsWith("/"));
+    expect(pages).toContain("/install");
+    for (const page of pages) expect(rules.includes(`${page}/`) || rules.includes(`${page}/*`), page).toBe(true);
   });
 
   it("gives the catalog its title and a link to every published translation", async () => {

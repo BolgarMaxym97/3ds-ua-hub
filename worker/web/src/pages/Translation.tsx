@@ -155,7 +155,7 @@ export function Translation({ api, slug }: { api: string; slug: string }) {
           <div className="panel">
             <h2>Щось не так?</h2>
             <p className="small muted">Помилка в тексті, гра зависає чи переклад не встановлюється — напишіть, заявка прийде і автору перекладу.</p>
-            <Link className="button button--ghost" href={`/feedback?k=translation&t=${item.slug}`}>
+            <Link className="button button--ghost" href={`/feedback?k=translation&t=${item.slug}`} rel="nofollow">
               Повідомити про проблему
             </Link>
           </div>
