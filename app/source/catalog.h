@@ -27,6 +27,7 @@ typedef struct {
     uint64_t title_id;
     char product[16];   /* "CTR-P-AREP"; empty when unknown */
     int game_version;   /* update title version it needs; -1: any */
+    char game_version_name[12]; /* the same as the game names it, "1.4" for 7.7.0; empty: not known */
     uint32_t size;
     CatFile file;
     /* a CIA that keeps its game on the SD card: a zip unpacked into SD:/<data_dir> */

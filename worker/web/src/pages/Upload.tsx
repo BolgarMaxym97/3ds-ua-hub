@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { linkProblem } from "../../../src/link";
 import {
-  captionProblem, checkForm, MAX_CAPTION, MAX_QR_URL, MAX_SHOTS, parseGameVersion, PART_LIMITS, qrUrlProblem, REGIONS,
+  captionProblem, checkForm, gameVersionWarning, MAX_CAPTION, MAX_QR_URL, MAX_SHOTS, parseGameVersion, parseGameVersionName, PART_LIMITS, qrUrlProblem, REGIONS,
   type FieldError, type Part, type Region, type SubmissionFormat, type SubmissionMeta, type UploadPart,
 } from "../../../src/submission-form";
 import type { Issue } from "../../../src/validate/rules";
@@ -45,6 +45,7 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const [web, setWeb] = useState<Picked<PictureCheck> | null>(null);
   const [regions, setRegions] = useState<Record<string, Region | "">>({});
   const [versions, setVersions] = useState<Record<string, string>>({});
+  const [versionNames, setVersionNames] = useState<Record<string, string>>({});
   const [qrUrls, setQrUrls] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState<MetaFields>(EMPTY_META);
   // «Дозволити розміщувати на партнерських платформах»: on unless the author says otherwise.
@@ -156,9 +157,21 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   // code.ips is usually made for one build of the game's code, so the form asks for the version; empty stays
   // allowed for a code.ips that sorts out the game's versions itself (the moderator sees «гра будь-яка»).
   const needsVersion = (patch?.check?.ipsRecords ?? 0) > 0;
-  const versionOk = (tid: string) => parseGameVersion(versions[tid]) !== false;
+  const versionProblem = (tid: string): string | null => {
+    const version = parseGameVersion(versions[tid]);
+    const name = parseGameVersionName(versionNames[tid]);
+    if (version === false) return "Технічна версія — три числа, як у FBI, напр. 7.7.0, або 0.";
+    if (name === false) return "Версія, як у грі, — числа через крапку, напр. 1.4.";
+    if (version === null && name !== null) return "Додайте й технічну версію з FBI: за нею застосунок упізнає гру.";
+    return null;
+  };
+  const versionWarning = (tid: string): string | null => {
+    const version = parseGameVersion(versions[tid]);
+    const name = parseGameVersionName(versionNames[tid]);
+    return version === false || name === false ? null : gameVersionWarning(version, name);
+  };
   const qrProblem = (tid: string) => qrUrlProblem((qrUrls[tid] ?? "").trim());
-  const regionsReady = filesReady && (cia || patch!.check!.tids.every((tid) => regions[tid] && versionOk(tid) && !qrProblem(tid)));
+  const regionsReady = filesReady && (cia || patch!.check!.tids.every((tid) => regions[tid] && !versionProblem(tid) && !qrProblem(tid)));
 
   const change = (field: keyof MetaFields, value: string) => {
     setMeta((old) => ({ ...old, [field]: value }));
@@ -177,7 +190,13 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
   const variants = () =>
     (cia ? [] : (patch?.check?.tids ?? [])).map((tid) => {
       const version = parseGameVersion(versions[tid]);
-      return { tid, region: regions[tid] as Region, game_version: version === false ? null : version, qr_url: (qrUrls[tid] ?? "").trim() || null };
+      return {
+        tid,
+        region: regions[tid] as Region,
+        game_version: version === false ? null : version,
+        game_version_name: parseGameVersionName(versionNames[tid]) || null,
+        qr_url: (qrUrls[tid] ?? "").trim() || null,
+      };
     });
 
   const toSend = () => {
@@ -447,11 +466,17 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                         ))}
                       </select>
                     </label>
-                    <label className={versionOk(tid) ? "regions__version" : "regions__version regions__version--bad"}>
-                      <span className="small muted">Оновлення гри</span>
-                      <input className="mono" value={versions[tid] ?? ""} placeholder={needsVersion ? "0 / 1.1.0" : "будь-яка"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
+                    <label className={parseGameVersion(versions[tid]) === false ? "regions__version regions__version--bad" : "regions__version"}>
+                      <span className="small muted">Технічна версія (FBI)</span>
+                      <input className="mono" value={versions[tid] ?? ""} placeholder={needsVersion ? "0 / 7.7.0" : "будь-яка"} maxLength={8} onChange={(e) => setVersions({ ...versions, [tid]: e.target.value })} />
+                    </label>
+                    <label className={parseGameVersionName(versionNames[tid]) === false ? "regions__version regions__version--bad" : "regions__version"}>
+                      <span className="small muted">Версія, як у грі</span>
+                      <input className="mono" value={versionNames[tid] ?? ""} placeholder="1.4" maxLength={12} onChange={(e) => setVersionNames({ ...versionNames, [tid]: e.target.value })} />
                     </label>
                   </div>
+                  {versionProblem(tid) && <span className="field__error">{versionProblem(tid)}</span>}
+                  {versionWarning(tid) && <span className="regions__warning small">⚠️ {versionWarning(tid)}</span>}
                   <label className={qrProblem(tid) ? "regions__qr regions__qr--bad" : "regions__qr"}>
                     <span className="small muted">Сторінка гри для QR (hShop) · необов'язково</span>
                     <input
@@ -470,16 +495,20 @@ export function Upload({ api, onContact }: { api: string; onContact: (reason: Co
                 {needsVersion ? (
                   <>
                     В архіві є <b>code.ips</b>, а він зазвичай зроблений під конкретну версію коду гри, тож вкажіть її: <b>0</b> — гра без оновлень, інакше —
-                    як показує FBI → Titles → оновлення гри (0004000E…) → Version, наприклад <span className="mono">1.1.0</span>. Застосунок не дасть
-                    поставити патч на іншу версію: так code.ips не зламає гру. Лишайте порожнім, лише якщо ваш code.ips сам працює на будь-якій версії гри
+                    як показує FBI → Titles → оновлення гри (0004000E…) → Version, наприклад <span className="mono">7.7.0</span>. На іншій версії
+                    застосунок попередить і поставить патч лише «на свій ризик». Лишайте порожнім, лише якщо ваш code.ips сам працює на будь-якій версії гри
                     (перевірено з оновленням і без).
                   </>
                 ) : (
                   <>
                     Без code.ips версія гри зазвичай не важлива: лишіть порожнім, і переклад стане на будь-яку. Вкажіть версію (<b>0</b> — без оновлень,
-                    або як у FBI, напр. <span className="mono">1.1.0</span>), лише якщо файли зроблено під конкретне оновлення гри.
+                    або як у FBI, напр. <span className="mono">7.7.0</span>), лише якщо файли зроблено під конкретне оновлення гри.
                   </>
                 )}
+              </p>
+              <p className="small muted">
+                Це <b>різні числа</b>: оновлення Pokémon Alpha Sapphire гра на титульному екрані називає <span className="mono">1.4</span>, а FBI —{" "}
+                <span className="mono">7.7.0</span>. Застосунок звіряє технічну версію, а людині показує обидві.
               </p>
               <p className="small muted">
                 Сторінка гри для QR: якщо гри на консолі немає, застосунок покаже QR-код на цю сторінку — людина відкриє її з телефона й знайде, де взяти гру.

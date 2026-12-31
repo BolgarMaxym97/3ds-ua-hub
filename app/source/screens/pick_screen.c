@@ -262,17 +262,9 @@ static void draw_top(const App *app)
     else
         snprintf(files, sizeof files, v < 0 || verd == VERDICT_OTHER ? "—" : "A — перевірити");
     if (v >= 0) {
-        const CatVariant *var = &it->variants[v];
-        char have[32] = "без оновлення";
-        if (t->update_version >= 0)
-            snprintf(have, sizeof have, "v%d.%d", t->update_version >> 10, (t->update_version >> 4) & 0x3F);
-        if (version_fits(var, t->update_version))
-            snprintf(version, sizeof version, "%s · підходить", have);
-        else if (var->game_version == 0) /* the game as it came, its update not installed */
-            snprintf(version, sizeof version, "!%s, потрібна без оновлення", have);
-        else
-            snprintf(version, sizeof version, "!%s, потрібна v%d.%d", have, var->game_version >> 10,
-                     (var->game_version >> 4) & 0x3F);
+        version[0] = '!'; /* draw_info_rows: a warning */
+        if (game_version_line(version + 1, sizeof version - 1, &it->variants[v], t->update_version))
+            memmove(version, version + 1, strlen(version));
     } else {
         snprintf(version, sizeof version, "—");
     }

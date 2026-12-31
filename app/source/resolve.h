@@ -7,6 +7,7 @@
 #define RESOLVE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "catalog.h"
@@ -76,5 +77,12 @@ int resolve_qr(const CatItem *item, const char *console_region);
 
 /* Does the installed update match what the variant needs? */
 bool version_fits(const CatVariant *v, int update_version);
+
+/* The update the variant needs, for people: "1.4 (v7.7.0)" - as the game names it and as FBI and
+ * the system do - or "v7.7.0", or "без оновлення". */
+void game_version_need(char *out, size_t size, const CatVariant *v);
+
+/* The "Версія гри" row: "1.4 (v7.7.0) · підходить" or "v6.6.0, потрібна 1.4 (v7.7.0)". Returns version_fits(). */
+bool game_version_line(char *out, size_t size, const CatVariant *v, int update_version);
 
 #endif

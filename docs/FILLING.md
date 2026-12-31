@@ -177,7 +177,8 @@ npx wrangler d1 execute 3ds-ua-hub --remote --file=~/hub-upload/super-mario-3d-l
 | `region` | `EUR`, `USA`, `JPN`, `KOR`, `CHN`, `TWN`; `ALL` — одна гра на всі регіони (код закінчується на `A`, напр. `CTR-P-EKJA`) або CIA |
 | `title_id` | 16 символів, **великі** літери. Для CIA — Title ID самої CIA |
 | `product_code` | код гри, напр. `CTR-P-AREP`; для ручного вибору |
-| `game_version` | `NULL` = будь-яка; число = потрібна версія оновлення гри у форматі AM (`major·1024 + minor·16 + micro`, тож v1.1.0 = 1040; дивись нижче) |
+| `game_version` | `NULL` = будь-яка; число = потрібна версія оновлення гри у форматі AM (`major·1024 + minor·16 + micro`, тож v1.1.0 = 1040; дивись нижче). Це версія з FBI, а не з екрана гри: Pokémon Alpha Sapphire 1.4 — це 7.7.0, тобто 7280 |
+| `game_version_name` | те саме оновлення, як його називає гра: `1.4`. Лише для показу; `NULL` — не знаємо |
 | `file_key`, `file_size`, `file_sha256` | з кроків 2–3; sha256 **малими** літерами |
 | `data_key`, `data_size`, `data_sha256`, `data_dir` | лише для порту з файлами на SD-карті, див. нижче; інакше `NULL` |
 

@@ -181,6 +181,25 @@ int main(void)
     /* a translation kept at the top of the list (the system one) */
     size_t pin_len;
     uint8_t pin_key[32];
+    /* the game's version as the game shows it, next to the one AM knows */
+    size_t name_len;
+    char *name_body = slurp(FIX "catalog_version_name.json", &name_len);
+    char *name_sig = slurp(FIX "catalog_version_name.sig", NULL);
+    char *name_hex = slurp(FIX "catalog_version_name.key", NULL);
+    uint8_t name_key[32];
+    for (int i = 0; i < 32; i++)
+        sscanf(name_hex + 2 * i, "%2hhx", &name_key[i]);
+    expect(catalog_load(&cat, name_body, name_len, name_sig, name_key) == CAT_OK && cat.n == 1 && cat.items[0].n_variants == 4,
+           "version name: every variant is kept");
+    const CatVariant *named = cat.items[0].variants;
+    expect(named[0].game_version == 7280 && !strcmp(named[0].game_version_name, "1.4"), "version name: read");
+    expect(!named[1].game_version_name[0] && !named[2].game_version_name[0], "version name: null or missing is empty");
+    expect(!named[3].game_version_name[0], "version name: anything but digits and dots is dropped");
+    catalog_free(&cat);
+    free(name_body);
+    free(name_sig);
+    free(name_hex);
+
     char *pin_body = slurp(FIX "catalog_pinned.json", &pin_len);
     char *pin_sig = slurp(FIX "catalog_pinned.sig", NULL);
     char *pin_hex = slurp(FIX "catalog_pinned.key", NULL);

@@ -146,6 +146,14 @@ describe("check_submission", () => {
     expect(text).not.toContain("контрольної суми");
   });
 
+  it("asks to look again at a game version that seems to be the game's own", async () => {
+    const check = (v: object) => call("check_submission", { ...form, variants: [{ tid: TID, region: "EUR", ...v }] });
+    const wrong = await check({ game_version: "1.4.0", game_version_name: "1.4" });
+    expect(wrong.error).toBe(false);
+    expect(wrong.text).toContain("FBI");
+    expect((await check({ game_version: "7.7.0", game_version_name: "1.4" })).text).not.toContain("FBI");
+  });
+
   it("compares the games and the catalog", async () => {
     expect((await call("check_submission", { ...form, variants: [{ tid: "0004000000053F01", region: "EUR" }] })).text).toContain("В архіві ігри");
     expect((await call("check_submission", { ...form, title: "Old Game" })).text).toContain('kind "update"');

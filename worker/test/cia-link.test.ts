@@ -306,7 +306,7 @@ describe("a CIA submission", () => {
     const s = await reviewed();
     const row = await env.DB.prepare("SELECT status, variants_json, patch_sha256 FROM submissions WHERE id = ?").bind(s.id).first<{ status: string; variants_json: string; patch_sha256: string }>();
     expect(row?.status).toBe("review");
-    expect(JSON.parse(row!.variants_json)).toEqual([{ tid: HOMEBREW, region: "ALL", game_version: null, qr_url: null }]);
+    expect(JSON.parse(row!.variants_json)).toEqual([{ tid: HOMEBREW, region: "ALL", game_version: null, game_version_name: null, qr_url: null }]);
     expect(row?.patch_sha256).toBe(await sha256(CIA));
     expect(tg.map((c) => c.method)).toEqual(["sendMediaGroup", "sendMessage"]);
     const text = (tg[1].body as { text: string }).text;

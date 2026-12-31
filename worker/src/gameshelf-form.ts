@@ -122,7 +122,7 @@ export function variantsOf(item: GsFullItem): SubmissionVariant[] {
     seen.add(tid);
     const region = regionOf(v.region, v.product);
     if (!region) throw new ImportError(`${tid}: невідомий регіон гри (немає ні region, ні коду гри).`);
-    out.push({ tid, region, game_version: v.game_version ?? null, qr_url: null });
+    out.push({ tid, region, game_version: v.game_version ?? null, game_version_name: null, qr_url: null });
   }
   return out;
 }

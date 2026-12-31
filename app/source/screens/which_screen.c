@@ -113,13 +113,9 @@ static void update(App *app, const Input *in)
 
 static void version_line(char *out, size_t size, const CatVariant *v, const ConsoleTitle *t)
 {
-    char have[32] = "без оновлення";
-    if (t->update_version >= 0)
-        snprintf(have, sizeof have, "v%d.%d", t->update_version >> 10, (t->update_version >> 4) & 0x3F);
-    if (version_fits(v, t->update_version))
-        snprintf(out, size, "%s · підходить", have);
-    else
-        snprintf(out, size, "!%s, потрібна v%d.%d", have, v->game_version >> 10, (v->game_version >> 4) & 0x3F);
+    out[0] = '!'; /* draw_info_rows: a warning */
+    if (game_version_line(out + 1, size - 1, v, t->update_version))
+        memmove(out, out + 1, strlen(out));
 }
 
 static void draw_top(const App *app)
@@ -149,7 +145,7 @@ static void draw_top(const App *app)
     }
     const ConsoleTitle *ct = &app->hub.titles.items[t];
     const CatVariant *v = &it->variants[match(app)->candidates[app->which_sel]];
-    char tid[20], version[64], where[48];
+    char tid[20], version[96], where[48];
     format_tid(tid, sizeof tid, ct->title_id);
     version_line(version, sizeof version, v, ct);
     snprintf(where, sizeof where, "%s · %s", v->region, ct->media == MEDIATYPE_GAME_CARD ? "картридж" : "на SD-карті");

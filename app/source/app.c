@@ -295,14 +295,6 @@ void app_rebuild_list(App *app)
 
 /* ---------------------------------------------------------------- checks (C1-C6) */
 
-static void version_text(char *out, size_t size, int v)
-{
-    if (v == UPDATE_NONE || v == 0) /* 0: a translation for the game without its update */
-        snprintf(out, size, "без оновлення");
-    else
-        snprintf(out, size, "v%d.%d", v >> 10, (v >> 4) & 0x3F);
-}
-
 static void size_text(char *out, size_t size, u64 bytes)
 {
     if (bytes < 1000 * 1024)
@@ -369,19 +361,16 @@ static void check_game_rows(App *app, Checks *c, const CatItem *it)
     else
         snprintf(r->value, sizeof r->value, "%s · %016llX", v->region, (unsigned long long)t->title_id);
 
-    char have[32], need[32];
-    version_text(have, sizeof have, t->update_version);
-    if (several) {
-        /* the version and another mod are the picked game's: told once it is picked */
-    } else if (v->game_version < 0) {
-        snprintf(row(c, MARK_OK, "Версія гри")->value, sizeof r->value, "%s · підходить", have);
-    } else if (version_fits(v, t->update_version)) {
-        snprintf(row(c, MARK_OK, "Версія гри")->value, sizeof r->value, "%s · підходить", have);
-    } else {
-        version_text(need, sizeof need, v->game_version);
-        snprintf(row(c, MARK_WARN, "Версія гри")->value, sizeof r->value, "%s, потрібна %s", have, need);
-        c->version_off = true; /* a warning, not a stop: it can be installed "на свій ризик" */
-        snprintf(c->version_need, sizeof c->version_need, v->game_version ? "гри з оновленням %s" : "гри %s", need);
+    /* of several games, the version and another mod are the picked one's: told once it is picked */
+    if (!several) {
+        CheckRow *version = row(c, MARK_OK, "Версія гри");
+        if (!game_version_line(version->value, sizeof version->value, v, t->update_version)) {
+            char need[48];
+            game_version_need(need, sizeof need, v);
+            version->mark = MARK_WARN;
+            c->version_off = true; /* a warning, not a stop: it can be installed "на свій ризик" */
+            snprintf(c->version_need, sizeof c->version_need, v->game_version ? "гри з оновленням %s" : "гри %s", need);
+        }
     }
 
     if (job_is_emulator()) {

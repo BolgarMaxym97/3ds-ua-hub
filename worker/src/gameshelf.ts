@@ -366,9 +366,9 @@ async function prepareUpdate(db: D1Database, row: ItemRow, slug: string, form: S
     .first<{ title: string; description: string | null; version: string; authors: string | null; authors_url: string | null; partners_allowed: number }>())!;
   const older = olderVersion(ours.version, (JSON.parse(row.item_json!) as GsItem).version ?? null);
 
-  const { results } = await db.prepare("SELECT title_id, game_version FROM variants WHERE slug = ?").bind(slug).all<{ title_id: string; game_version: number | null }>();
-  const gameVersions = new Map(results.map((v) => [v.title_id, v.game_version]));
-  form.variants = form.variants.map((v) => (gameVersions.has(v.tid) ? { ...v, game_version: gameVersions.get(v.tid) ?? null } : v));
+  const { results } = await db.prepare("SELECT title_id, game_version, game_version_name FROM variants WHERE slug = ?").bind(slug).all<{ title_id: string; game_version: number | null; game_version_name: string | null }>();
+  const gameVersions = new Map(results.map(({ title_id, ...version }) => [title_id, version]));
+  form.variants = form.variants.map((v) => ({ ...v, ...gameVersions.get(v.tid) }));
   form.meta = {
     ...form.meta,
     title: ours.title,

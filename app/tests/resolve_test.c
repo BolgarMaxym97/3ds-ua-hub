@@ -143,6 +143,26 @@ int main(void)
     expect(resolve_installed_cia(&ua, fake_installed) == -1, "installed CIA: one that needs SD data is not adopted");
     expect(resolve_installed_cia(&m, fake_installed) == -1, "installed CIA: a patch never");
 
+    /* the version row: Pokemon Alpha Sapphire's update is 1.4 in the game and 7.7.0 in the system */
+    char line[96];
+    CatVariant sapphire = {.game_version = 7280, .game_version_name = "1.4"};
+    expect(game_version_line(line, sizeof line, &sapphire, 7280) && !strcmp(line, "1.4 (v7.7.0) · підходить"),
+           "version line: both numbers of the version that fits");
+    expect(!game_version_line(line, sizeof line, &sapphire, 6 * 1024 + 6 * 16) && !strcmp(line, "v6.6.0, потрібна 1.4 (v7.7.0)"),
+           "version line: another update");
+    expect(!game_version_line(line, sizeof line, &sapphire, UPDATE_NONE) && !strcmp(line, "без оновлення, потрібна 1.4 (v7.7.0)"),
+           "version line: no update");
+    CatVariant unnamed = {.game_version = 1040};
+    expect(game_version_line(line, sizeof line, &unnamed, 1040) && !strcmp(line, "v1.1.0 · підходить"), "version line: no name");
+    expect(!game_version_line(line, sizeof line, &unnamed, 1041) && !strcmp(line, "v1.1.1, потрібна v1.1.0"),
+           "version line: the last number tells them apart");
+    CatVariant plain = {.game_version = 0};
+    expect(game_version_line(line, sizeof line, &plain, UPDATE_NONE) && !strcmp(line, "без оновлення · підходить"), "version line: the bare game");
+    expect(!game_version_line(line, sizeof line, &plain, 1040) && !strcmp(line, "v1.1.0, потрібна без оновлення"),
+           "version line: an update where none is wanted");
+    CatVariant any = {.game_version = -1};
+    expect(game_version_line(line, sizeof line, &any, 1040) && !strcmp(line, "v1.1.0 · підходить"), "version line: any version");
+
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }

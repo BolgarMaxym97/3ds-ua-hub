@@ -10,7 +10,7 @@ export interface CatalogItem {
   version: string;
   authors: string | null;
   updated: string;
-  variants: { region: string; tid: string; game_version: number | null }[];
+  variants: { region: string; tid: string; game_version: number | null; game_version_name?: string }[];
 }
 
 export interface SubmissionView {

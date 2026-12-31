@@ -13,7 +13,7 @@
 import { outKey } from "./action";
 import type { Outbound } from "./outbound";
 import { publishSubmission, REJECT_REASONS, rejectSubmission, type RejectReason } from "./publish";
-import { formatGameVersion, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
+import { formatGameVersion, gameVersionWarning, type SubmissionMeta, type SubmissionVariant } from "./submission-form";
 import { declaredShots, keepsPictures, fail, isoIn, json, type Report, type SubmissionRow } from "./submissions";
 
 const LINK_DAYS = 7;
@@ -162,14 +162,17 @@ async function summaryText(env: Env, row: SubmissionRow, meta: SubmissionMeta, v
     s && !cia ? `Файлів ${s.entries}, ${mb(s.unpacked)} розпаковано · romfs: ${s.romfsFiles} · code.ips записів: ${s.ipsRecords}` : "",
     "",
     ...(cia ? ciaLines(row, variants) : ["<b>Ігри:</b>", ...(await Promise.all(
-      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? null)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>` +
+      variants.map(async (v) => `${v.region} <code>${v.tid}</code> · гра ${formatGameVersion(v.game_version ?? null, v.game_version_name ?? null)} · <a href="${await modLink(env, origin, row.id, `${v.tid}.zip`)}">zip для Azahar</a>` +
         (v.qr_url ? `\n   QR гри: <code>${escape(v.qr_url)}</code>` : "")),
     ))]),
   ];
   if (texts) lines.push("", "<b>Опис:</b>", escape(cut(meta.description, 500)));
   if (texts && meta.changelog) lines.push("", "<b>Що нового:</b>", escape(cut(meta.changelog, 300)));
-  const warnings = report.issues.filter((i) => i.level === "warning");
-  if (warnings.length > 0) lines.push("", "⚠️ <b>Подивись уважно:</b>", ...warnings.slice(0, 8).map((w) => `• ${escape(cut(w.message, 160))}`));
+  const warnings = [
+    ...variants.flatMap((v) => gameVersionWarning(v.game_version ?? null, v.game_version_name ?? null) ?? []),
+    ...report.issues.filter((i) => i.level === "warning").map((i) => i.message),
+  ];
+  if (warnings.length > 0) lines.push("", "⚠️ <b>Подивись уважно:</b>", ...warnings.slice(0, 8).map((w) => `• ${escape(cut(w, 160))}`));
   lines.push("", cia
     ? "CIA лишається на сервері автора; консоль отримає його через Hub. Перевір його в Azahar за посиланням вище."
     : "Zip ставиться в Azahar у <code>sdmc/luma/titles/&lt;TID&gt;/</code>. Посилання діють 7 днів.");

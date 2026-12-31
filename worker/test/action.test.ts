@@ -6,6 +6,7 @@ import { EMPTY_SHA256, signRequest } from "../src/action-auth";
 import { outKey } from "../src/action";
 import { handleImport } from "../src/gameshelf";
 import type { Outbound } from "../src/outbound";
+import { buildCatalog } from "../src/catalog";
 import { variantKeys } from "../src/publish";
 import { handleTelegram } from "../src/telegram";
 import { handleOwners } from "../src/owner";
@@ -377,6 +378,22 @@ describe("moderation", () => {
     expect(v).toEqual({ game_version: null }); // the app installs it on any update of the game
   });
 
+  it("carries the version as the game shows it to the moderator, the catalog and the partners", async () => {
+    const id = await reviewed({ variants: [{ tid: TID, region: "EUR", game_version: "7.7.0", game_version_name: "1.4" }] });
+    const text = (tg[1].body as { text: string }).text;
+    expect(text).toContain("гра 1.4 (v7.7.0)");
+    expect(text).not.toContain("FBI");
+    await tap(`pub:${id}`);
+    const { slug } = (await env.DB.prepare("SELECT slug FROM submissions WHERE id = ?").bind(id).first<{ slug: string }>())!;
+    const items = (JSON.parse(await buildCatalog(env.DB)) as { items: { slug: string; variants: object[] }[] }).items;
+    expect(items.find((t) => t.slug === slug)!.variants[0]).toMatchObject({ game_version: 7280, game_version_name: "1.4" });
+  });
+
+  it("points the moderator at a technical version that looks like the game's own", async () => {
+    await reviewed({ variants: [{ tid: TID, region: "EUR", game_version: "1.4.0", game_version_name: "1.4" }] });
+    expect((tg[1].body as { text: string }).text).toMatch(/⚠️[^]*перевірте число у FBI/);
+  });
+
   it("names two games of one region apart in the catalog", () => {
     expect(variantKeys("g", "1.0", [{ tid: "A", region: "EUR" }, { tid: "B", region: "EUR" }, { tid: "C", region: "USA" }] as never)).toEqual([
       "g/patch/1.0/eur.zip",
@@ -530,6 +547,17 @@ describe("updates by the owner's email", () => {
     await expect(validating({ kind: "update", slug }, "1.1.0")).rejects.toThrow("NO_OWNER");
   });
 
+  it("keeps the game version's name while the version is the same, and drops it with another one", async () => {
+    const { slug } = await published(); // game_version 1.1.0
+    await env.DB.prepare("UPDATE variants SET game_version_name = '1.05' WHERE slug = ?").bind(slug).run();
+    const name = async () => (await env.DB.prepare("SELECT game_version_name AS n FROM variants WHERE slug = ?").bind(slug).first<{ n: string | null }>())!.n;
+
+    await tap(`pub:${await reviewed(await asOwner(slug), "1.1.0")}`);
+    expect(await name()).toBe("1.05");
+    await tap(`pub:${await reviewed({ ...(await asOwner(slug)), variants: [{ tid: TID, region: "EUR", game_version: "2.0.0" }] }, "1.2.0")}`);
+    expect(await name()).toBeNull();
+  });
+
   it("publishes the new version over the old one and removes the old zip", async () => {
     const { slug } = await published();
     const before = await env.DB.prepare("SELECT id FROM variants WHERE slug = ?").bind(slug).first<{ id: number }>();
@@ -595,7 +623,7 @@ describe("updates from Game Shelf", () => {
     // edited by hand since
     await env.DB.batch([
       env.DB.prepare("UPDATE translations SET title = 'Назва в хабі', description = 'Опис у хабі', icon_sha256 = ?, partners_allowed = 0 WHERE slug = ?").bind("e".repeat(64), slug),
-      env.DB.prepare("UPDATE variants SET game_version = 2064 WHERE slug = ?").bind(slug),
+      env.DB.prepare("UPDATE variants SET game_version = 2064, game_version_name = '1.3' WHERE slug = ?").bind(slug),
     ]);
     await env.FILES.put(`${slug}/icon.png`, "my icon");
     return slug;
@@ -620,8 +648,8 @@ describe("updates from Game Shelf", () => {
     });
     expect(await (await env.FILES.get(`${slug}/icon.png`))!.text()).toBe("my icon");
     expect((await env.DB.prepare("SELECT 1 FROM screenshots WHERE slug = ?").bind(slug).all()).results).toEqual([]);
-    expect((await env.DB.prepare("SELECT game_version, file_key FROM variants WHERE slug = ?").bind(slug).all()).results).toEqual([
-      { game_version: 2064, file_key: `${slug}/patch/1.2.1/eur.zip` },
+    expect((await env.DB.prepare("SELECT game_version, game_version_name, file_key FROM variants WHERE slug = ?").bind(slug).all()).results).toEqual([
+      { game_version: 2064, game_version_name: "1.3", file_key: `${slug}/patch/1.2.1/eur.zip` },
     ]);
     expect(await env.FILES.head(`${slug}/patch/1.2.1/eur.zip`)).not.toBeNull();
     expect(await env.FILES.head(`${slug}/patch/1.2/eur.zip`)).toBeNull();

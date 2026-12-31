@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-VERSION := 1.5.0
+VERSION := 1.6.0
 
 # Python with fontTools and Pillow (requirements.txt): `make venv` once.
 PY := .venv/bin/python

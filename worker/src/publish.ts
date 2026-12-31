@@ -122,14 +122,14 @@ export async function publishSubmission(env: Env, out: Outbound, row: Submission
     const file = built.get(v.tid)!;
     const same = byTid.get(v.tid);
     return same
-      ? // an update without a QR link keeps the one the game had
+      ? // an update without a QR link keeps the one the game had; the version's name stays with its version
         env.DB.prepare(
-          `UPDATE variants SET region = ?, game_version = ?, file_key = ?, file_size = ?, file_sha256 = ?, qr_url = COALESCE(?, qr_url),
-                  file_url = ?, link_broken_at = NULL WHERE id = ?`,
-        ).bind(v.region, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl, same.id)
+          `UPDATE variants SET region = ?1, game_version_name = COALESCE(?2, CASE WHEN game_version IS ?3 THEN game_version_name END), game_version = ?3, file_key = ?4, file_size = ?5, file_sha256 = ?6, qr_url = COALESCE(?7, qr_url),
+                  file_url = ?8, link_broken_at = NULL WHERE id = ?9`,
+        ).bind(v.region, v.game_version_name ?? null, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl, same.id)
       : env.DB.prepare(
-          "INSERT INTO variants (slug, region, title_id, game_version, file_key, file_size, file_sha256, qr_url, file_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl);
+          "INSERT INTO variants (slug, region, title_id, game_version, game_version_name, file_key, file_size, file_sha256, qr_url, file_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ).bind(row.slug, v.region, v.tid, v.game_version ?? null, v.game_version_name ?? null, keys[i], file.size, file.sha256, v.qr_url ?? null, fileUrl);
   });
   const gone = old.filter((v) => !variants.some((n) => n.tid === v.title_id));
 

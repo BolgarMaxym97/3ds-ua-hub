@@ -44,6 +44,7 @@ interface VariantRow {
   title_id: string;
   product_code: string | null;
   game_version: number | null;
+  game_version_name: string | null;
   file_key: string;
   file_size: number;
   file_sha256: string;
@@ -74,7 +75,7 @@ export async function buildCatalog(db: D1Database): Promise<string> {
        FROM translations WHERE published = 1 ORDER BY updated_at DESC, slug`,
     ),
     db.prepare(
-      `SELECT v.slug, v.region, v.title_id, v.product_code, v.game_version, v.file_key, v.file_size, v.file_sha256,
+      `SELECT v.slug, v.region, v.title_id, v.product_code, v.game_version, v.game_version_name, v.file_key, v.file_size, v.file_sha256,
               v.data_key, v.data_size, v.data_sha256, v.data_dir, v.fallback_size, v.fallback_sha256, v.qr_url, v.link_broken_at
        FROM variants v JOIN translations t ON t.slug = v.slug
        WHERE t.published = 1 ORDER BY v.slug, v.region, v.title_id`,
@@ -157,6 +158,8 @@ export async function buildCatalog(db: D1Database): Promise<string> {
       tid: v.title_id,
       product: v.product_code,
       game_version: v.game_version,
+      // the same update as the game names it ("1.4" for 7.7.0): the app only shows it
+      ...(v.game_version_name === null ? {} : { game_version_name: v.game_version_name }),
       key: v.file_key,
       size: v.file_size,
       sha256: v.file_sha256,

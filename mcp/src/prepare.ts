@@ -4,7 +4,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { checkForm, formatLimit, slugify, uploadLimit, type UploadPart } from "../../worker/src/submission-form";
+import { checkForm, formatLimit, gameVersionWarning, parseGameVersion, parseGameVersionName, slugify, uploadLimit, type UploadPart } from "../../worker/src/submission-form";
 import { checkPictures, deepCheck, emptyResult, sha256 } from "../../worker/src/validate/deep";
 import type { Issue } from "../../worker/src/validate/rules";
 import type { CatalogItem } from "./hub";
@@ -23,7 +23,7 @@ export interface Input {
   textures_pct?: number;
   partners?: boolean;
   email?: string;
-  variants?: { tid: string; region: string; game_version?: string; qr_url?: string }[];
+  variants?: { tid: string; region: string; game_version?: string; game_version_name?: string; qr_url?: string }[];
   patch?: string;
   cia_url?: string;
   icon: string;
@@ -105,6 +105,13 @@ export async function prepare(input: Input, catalog: CatalogItem[]): Promise<Pre
   if (shotBytes.includes(NOTHING)) said.add("shots");
   if (input.email === undefined) said.add("email");
   problems.push(...errors.filter((e) => !said.has(e.field)).map((e) => e.message));
+
+  for (const v of cia ? [] : (input.variants ?? [])) {
+    const version = parseGameVersion(v.game_version);
+    const name = parseGameVersionName(v.game_version_name);
+    const warning = version === false || name === false ? null : gameVersionWarning(version, name);
+    if (warning) warnings.push(`${v.tid}: ${warning}`);
+  }
 
   if (found.length > 0 && input.variants?.length) {
     const listed = input.variants.map((v) => v.tid.toUpperCase());

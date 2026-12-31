@@ -267,6 +267,7 @@ ul.prose, ol.prose { padding-left: 20px; white-space: normal; }
 .regions__version { display: flex; align-items: center; gap: 8px; }
 .regions__version input { width: 90px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 0 10px; min-height: 42px; font-size: 14px; }
 .regions__version--bad input { border-color: var(--red); }
+.regions__warning { color: var(--yellow); flex-basis: 100%; }
 .regions p { margin: 0; }
 .mode-switch { width: fit-content; margin-bottom: 18px; }
 .update-target { flex: none; margin-bottom: 18px; }

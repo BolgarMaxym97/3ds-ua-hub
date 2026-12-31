@@ -1,5 +1,6 @@
 #include "resolve.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +11,38 @@ bool version_fits(const CatVariant *v, int update_version)
     /* 0 means "the game without updates" */
     int have = update_version == UPDATE_NONE ? 0 : update_version;
     return have == v->game_version;
+}
+
+/* All three numbers, as FBI shows them: updates may differ only in the last one. */
+static void version_text(char *out, size_t size, int version)
+{
+    if (version == UPDATE_NONE || version == 0)
+        snprintf(out, size, "без оновлення");
+    else
+        snprintf(out, size, "v%d.%d.%d", version >> 10, (version >> 4) & 0x3F, version & 0xF);
+}
+
+void game_version_need(char *out, size_t size, const CatVariant *v)
+{
+    char technical[32];
+    version_text(technical, sizeof technical, v->game_version);
+    if (v->game_version > 0 && v->game_version_name[0])
+        snprintf(out, size, "%s (%s)", v->game_version_name, technical);
+    else
+        snprintf(out, size, "%s", technical);
+}
+
+bool game_version_line(char *out, size_t size, const CatVariant *v, int update_version)
+{
+    char have[32], need[48];
+    version_text(have, sizeof have, update_version);
+    game_version_need(need, sizeof need, v);
+    if (!version_fits(v, update_version)) {
+        snprintf(out, size, "%s, потрібна %s", have, need);
+        return false;
+    }
+    snprintf(out, size, "%s · підходить", v->game_version > 0 ? need : have);
+    return true;
 }
 
 static int find_title(const ConsoleTitle *titles, int n, uint64_t tid)

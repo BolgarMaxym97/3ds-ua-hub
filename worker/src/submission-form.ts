@@ -35,6 +35,9 @@ export interface SubmissionVariant {
   // The game's update the patch is made for, as the app compares it (AM format: v1.1.0 = 1040);
   // 0: only the game without updates; null: any version - what a patch without code.ips needs.
   game_version: number | null;
+  // The same update as the game itself names it on its title screen ("1.4" for 7.7.0): only shown,
+  // never compared. null: not given, or no update is needed.
+  game_version_name: string | null;
   // The game's page for whoever does not have it; the app shows it as a QR code (variants.qr_url,
   // migrations/0007). null: none.
   qr_url: string | null;
@@ -65,9 +68,30 @@ export function parseGameVersion(value: unknown): number | null | false {
   return Number(m[1]) * 1024 + Number(m[2]) * 16 + Number(m[3]);
 }
 
-export function formatGameVersion(n: number | null): string {
+// "1.4", "v1.4" or "Ver. 1.4" from the game's title screen -> "1.4"; empty -> null; else false.
+export function parseGameVersionName(value: unknown): string | null | false {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return false;
+  const text = value.trim().replace(/^v(?:er)?\.?\s*/i, "");
+  if (text === "") return null;
+  return /^\d{1,2}(?:\.\d{1,2}){1,2}$/.test(text) ? text : false;
+}
+
+export function formatGameVersion(n: number | null, name: string | null = null): string {
   if (n === null) return "будь-яка версія";
-  return n === 0 ? "без оновлень" : `v${n >> 10}.${(n >> 4) & 63}.${n & 15}`;
+  if (n === 0) return "без оновлень";
+  const technical = `v${n >> 10}.${(n >> 4) & 63}.${n & 15}`;
+  return name === null ? technical : `${name} (${technical})`;
+}
+
+// The version from the game's title screen easily lands in the technical field, and then the app
+// calls the right update a wrong one. They may be equal, so this only asks to look again.
+export function gameVersionWarning(n: number | null, name: string | null): string | null {
+  if (n === null || n === 0) return null;
+  const technical = formatGameVersion(n);
+  if (name === null) return `Технічна версія ${technical}: перевірте, що це число з FBI, а не з екрана гри, і додайте версію, як у грі.`;
+  if (parseGameVersion(name.split(".").length === 2 ? `${name}.0` : name) !== n) return null;
+  return `Технічна версія ${technical} така сама, як у грі (${name}). Так буває рідко: перевірте число у FBI.`;
 }
 
 export interface DeclaredFile {
@@ -221,13 +245,16 @@ export function checkForm(raw: unknown, { imported = false } = {}): { form: Subm
     const tid = typeof item.tid === "string" ? item.tid.toUpperCase() : "";
     const region = item.region as Region;
     const gameVersion = parseGameVersion(item.game_version);
+    const gameVersionName = parseGameVersionName(item.game_version_name);
     const qrUrl = typeof item.qr_url === "string" ? item.qr_url.trim() : "";
     if (!APP_TID.test(tid)) add("variants", `${tid || "TID"}: це не звичайна гра 3DS.`);
     else if (seen.has(tid)) add("variants", `${tid} вказано двічі.`);
     else if (!REGIONS.includes(region)) add("variants", `${tid}: виберіть регіон гри.`);
-    else if (gameVersion === false) add("variants", `${tid}: версія оновлення — порожньо, 0 або як у FBI, напр. 1.1.0.`);
+    else if (gameVersion === false) add("variants", `${tid}: технічна версія оновлення — порожньо, 0 або як у FBI, напр. 7.7.0.`);
+    else if (gameVersionName === false) add("variants", `${tid}: версія, як у грі, — порожньо або числа через крапку, напр. 1.4.`);
+    else if (gameVersion === null && gameVersionName !== null) add("variants", `${tid}: додайте й технічну версію оновлення з FBI: за нею застосунок упізнає гру.`);
     else if (qrUrlProblem(qrUrl)) add("variants", `${tid}: ${qrUrlProblem(qrUrl)}`);
-    else variants.push({ tid, region, game_version: gameVersion, qr_url: qrUrl || null });
+    else variants.push({ tid, region, game_version: gameVersion, game_version_name: gameVersion ? gameVersionName : null, qr_url: qrUrl || null });
     seen.add(tid);
   }
 

@@ -39,8 +39,8 @@ describe("partner API", () => {
          VALUES ('kirby', 'Kirby Planet Robobot', 'patch', '1.2.0', 'Side Quest', 1, '0.2.0', ?, '2026-11-05T10:00:00Z', 1)`,
       ).bind(SHA("a")),
       env.DB.prepare(
-        `INSERT INTO variants (slug, region, title_id, file_key, file_size, file_sha256, qr_url)
-         VALUES ('kirby', 'EUR', '0004000000183600', ?, 10, ?, 'https://example.com/game')`,
+        `INSERT INTO variants (slug, region, title_id, game_version, game_version_name, file_key, file_size, file_sha256, qr_url)
+         VALUES ('kirby', 'EUR', '0004000000183600', 7280, '1.4', ?, 10, ?, 'https://example.com/game')`,
       ).bind(ZIP, SHA("e")),
       env.DB.prepare(`INSERT INTO translations (slug, title, kind, version, published) VALUES ('hidden', 'Hidden', 'patch', '1.0.0', 0)`),
       env.DB.prepare("INSERT INTO partners (id, name, token_hash, daily_downloads, daily_catalog) VALUES (1, 'Site', ?, 2, 2)")
@@ -74,7 +74,7 @@ describe("partner API", () => {
       page: `${ORIGIN}/t/kirby`,
       icon: { url: `${ORIGIN}/v1/partner/f/kirby/icon.png`, sha256: SHA("a") },
       banner: null,
-      variants: [{ region: "EUR", tid: "0004000000183600", url: `${ORIGIN}/v1/partner/f/${ZIP}`, size: 10, sha256: SHA("e") }],
+      variants: [{ region: "EUR", tid: "0004000000183600", game_version: 7280, game_version_name: "1.4", url: `${ORIGIN}/v1/partner/f/${ZIP}`, size: 10, sha256: SHA("e") }],
     });
     for (const internal of ["pinned", "min_app", "third_party"]) expect(kirby).not.toHaveProperty(internal);
     expect((kirby.variants as Record<string, unknown>[])[0]).not.toHaveProperty("qr");

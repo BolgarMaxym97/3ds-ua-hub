@@ -79,7 +79,7 @@ typedef struct {
     ErrorCode blocked;      /* ERR_NONE: Install can go ahead */
     char blocked_detail[96];
     bool version_off;       /* the game's version is not the patch's: installed only "на свій ризик"... */
-    char version_need[64];  /* ...and what it is for: "гри з оновленням v1.1" */
+    char version_need[96];  /* ...and what it is for: "гри з оновленням 1.4 (v7.7.0)" */
     bool scanning;          /* the games are still being looked for */
     bool chosen;            /* the game is the one picked on "Для якої гри?" */
     bool waiting;           /* a patch installed whose game is not on the console (J3) */

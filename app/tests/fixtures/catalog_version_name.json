@@ -1,0 +1,6 @@
+{"v":1,"items":[
+{"slug":"pokemon","title":"Pokémon","kind":"patch","version":"1.0","variants":[{"region":"ALL","tid":"000400000011C500","product":null,"game_version":7280,"game_version_name":"1.4","key":"pokemon/patch/1.0/000400000011c500.zip","size":100,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+{"region":"ALL","tid":"000400000011C400","product":null,"game_version":7280,"game_version_name":null,"key":"pokemon/patch/1.0/000400000011c400.zip","size":100,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+{"region":"ALL","tid":"0004000000055D00","product":null,"game_version":7280,"key":"pokemon/patch/1.0/0004000000055d00.zip","size":100,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+{"region":"ALL","tid":"0004000000055E00","product":null,"game_version":7280,"game_version_name":"1.4\n<b>","key":"pokemon/patch/1.0/0004000000055e00.zip","size":100,"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}
+]}

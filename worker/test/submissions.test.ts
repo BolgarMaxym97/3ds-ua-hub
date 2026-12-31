@@ -274,5 +274,44 @@ describe("game version", () => {
     expect(formatGameVersion(1040)).toBe("v1.1.0");
     expect(formatGameVersion(0)).toBe("без оновлень");
     expect(formatGameVersion(null)).toBe("будь-яка версія");
+    expect(formatGameVersion(7280, "1.4")).toBe("1.4 (v7.7.0)");
+    expect(formatGameVersion(0, "1.4")).toBe("без оновлень");
+  });
+
+  it("reads the version the game itself shows", async () => {
+    const { parseGameVersionName } = await import("../src/submission-form");
+    for (const empty of [undefined, null, "", " "]) expect(parseGameVersionName(empty)).toBeNull();
+    expect(parseGameVersionName(" 1.4 ")).toBe("1.4");
+    expect(parseGameVersionName("v1.4")).toBe("1.4");
+    expect(parseGameVersionName("Ver. 1.2.1")).toBe("1.2.1");
+    for (const bad of ["1", "1.4b", "1.2.3.4", "123.4", "<b>", 1.4]) expect(parseGameVersionName(bad)).toBe(false);
+  });
+
+  it("warns when the game's own version seems to stand for the technical one", async () => {
+    const { gameVersionWarning } = await import("../src/submission-form");
+    expect(gameVersionWarning(7280, "1.4")).toBeNull();
+    expect(gameVersionWarning(1088, "1.4")).toContain("FBI");
+    expect(gameVersionWarning(1088, "1.4.0")).toContain("FBI");
+    expect(gameVersionWarning(1088, null)).toContain("FBI");
+    expect(gameVersionWarning(0, null)).toBeNull();
+    expect(gameVersionWarning(null, null)).toBeNull();
+  });
+
+  it("keeps the name only next to an update's version", async () => {
+    const { checkForm } = await import("../src/submission-form");
+    const variant = (v: object) => {
+      const file = { size: 100, sha256: "a".repeat(64) };
+      const { form, errors } = checkForm({
+        agree: true, email: "a@example.com", files: { patch: file, icon: file, banner: file },
+        meta: { title: "Pokemon", version: "1.0", authors: "Хтось", description: "Перекладено всю гру повністю." },
+        variants: [{ tid: "000400000011C500", region: "ALL", ...v }],
+      });
+      return { variant: form?.variants[0], errors: errors.filter((e) => e.field === "variants").map((e) => e.message) };
+    };
+    expect(variant({ game_version: "7.7.0", game_version_name: "1.4" }).variant).toMatchObject({ game_version: 7280, game_version_name: "1.4" });
+    expect(variant({ game_version: "7.7.0" }).variant).toMatchObject({ game_version_name: null });
+    expect(variant({ game_version: "0", game_version_name: "1.4" }).variant).toMatchObject({ game_version: 0, game_version_name: null });
+    expect(variant({ game_version: "7.7.0", game_version_name: "latest" }).errors.join()).toContain("як у грі");
+    expect(variant({ game_version: "", game_version_name: "1.4" }).errors.join()).toContain("технічну");
   });
 });

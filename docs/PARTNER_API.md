@@ -66,7 +66,8 @@ curl -s -H "$H" -o eur.zip "<variants[].url>" && shasum -a 256 eur.zip
           "region": "EUR",
           "tid": "0004000000183600",
           "product": "CTR-P-AT3P",
-          "game_version": 0,
+          "game_version": 7280,
+          "game_version_name": "1.4",
           "url": "…/v1/partner/f/kirby/patch/1.2.0/eur.zip",
           "size": 1048576,
           "sha256": "…"
@@ -80,7 +81,8 @@ curl -s -H "$H" -o eur.zip "<variants[].url>" && shasum -a 256 eur.zip
 - `kind`: `patch` — Luma-патч (zip, який розпаковується в `luma/titles/<tid>/` на SD-карті); `cia` — окремий CIA-файл. Для `cia` у варіанті може бути `data` (`url`, `size`, `sha256`, `dir`): zip, який розпаковується в теку `dir` на SD-карті.
 - `text`, `textures`: скільки перекладено, у відсотках; `null` — невідомо.
 - `icon` (48×48), `banner` (400×120), `image` (обкладинка JPEG/PNG): можуть бути `null`.
-- `game_version`: для якої версії гри патч (0 — без оновлень).
+- `game_version`: для якої версії гри патч: технічний номер оновлення (`major·1024 + minor·16 + micro`, тож 7280 — це 7.7.0 у FBI); `0` — без оновлень, `null` — будь-яка.
+- `game_version_name`: те саме оновлення, як його називає сама гра (`1.4`); `null` — невідомо.
 - Нові поля можуть з'являтися у v1 без попередження, тому ігноруйте невідомі. Якщо формат зміниться несумісно, `v` стане 2.
 
 ## Ліміти

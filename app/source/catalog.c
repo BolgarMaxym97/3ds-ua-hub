@@ -210,6 +210,9 @@ static bool parse_variant(CatVariant *v, const cJSON *obj)
         return false;
     const cJSON *gv = cJSON_GetObjectItemCaseSensitive(obj, "game_version");
     v->game_version = cJSON_IsNumber(gv) ? (int)gv->valuedouble : -1;
+    copy_text(v->game_version_name, sizeof v->game_version_name, obj, "game_version_name");
+    if (v->game_version_name[strspn(v->game_version_name, "0123456789.")])
+        v->game_version_name[0] = 0;
     const cJSON *size = cJSON_GetObjectItemCaseSensitive(obj, "size");
     if (!cJSON_IsNumber(size) || size->valuedouble <= 0 || size->valuedouble > 4e9)
         return false;

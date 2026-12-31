@@ -104,7 +104,7 @@ async function acceptVerdict(request: Request, env: Env, ctx: ExecutionContext, 
     // A CIA by link: now its Title ID and sha256 are known; it goes to every region.
     const cia = row.format === "cia" ? verdict.variants[0] : null;
     if (cia) report.issues.push(...(await sameTitle(env, row.slug, cia.tid)));
-    const variantsJson = cia ? JSON.stringify([{ tid: cia.tid, region: "ALL", game_version: null, qr_url: null }]) : row.variants_json;
+    const variantsJson = cia ? JSON.stringify([{ tid: cia.tid, region: "ALL", game_version: null, game_version_name: null, qr_url: null }]) : row.variants_json;
     const patchSha = cia ? cia.sha256 : row.patch_sha256;
     await env.DB.prepare(
       `UPDATE submissions SET status = 'review', report_json = ?, variants_json = ?, patch_sha256 = ?, expires_at = NULL,

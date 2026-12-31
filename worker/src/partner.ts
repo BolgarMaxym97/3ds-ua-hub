@@ -148,7 +148,7 @@ interface AppCatalog {
     banner: FileRef | null; icon: FileRef | null; web_image: FileRef | null;
     screenshots: (FileRef & { caption: string | null })[];
     variants: {
-      region: string; tid: string; product: string | null; game_version: number | null;
+      region: string; tid: string; product: string | null; game_version: number | null; game_version_name?: string;
       key: string; size: number; sha256: string;
       data?: { key: string; size: number; sha256: string; dir: string };
     }[];
@@ -184,6 +184,7 @@ export function toPartnerFormat(app: AppCatalog, origin: string) {
       tid: v.tid,
       product: v.product,
       game_version: v.game_version,
+      game_version_name: v.game_version_name ?? null,
       url: url(v.key),
       size: v.size,
       sha256: v.sha256,
